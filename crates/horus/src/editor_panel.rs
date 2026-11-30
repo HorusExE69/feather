@@ -5,13 +5,15 @@
 //! afterDelay`); settings.toml will make that configurable.
 
 use std::{
+    cell::Cell,
     path::{Path, PathBuf},
+    rc::Rc,
     time::{Duration, Instant},
 };
 
 use gpui_kit::{
     component::{
-        ActiveTheme as _,
+        ActiveTheme as _, ElementExt as _,
         dock::{BasePanel, Panel, PanelEvent},
         input::{Editor, EditorState, GutterStyle, InputEvent, TabSize},
     },
@@ -27,8 +29,11 @@ pub fn init(cx: &mut App) {
 }
 
 const AUTOSAVE_DELAY: Duration = Duration::from_millis(1000);
-/// Space between the line numbers and the code; the separator sits in it.
+/// Space after the line numbers; the separator sits in its middle.
 const GUTTER_GAP: Pixels = px(12.);
+/// Width of the editor's fold-arrow column (FOLD_ICON_HITBOX_WIDTH in
+/// gpui-base), between the gap and the code.
+const FOLD_COLUMN: Pixels = px(18.);
 
 pub struct EditorPanel {
     pub state: Entity<EditorState>,
@@ -37,6 +42,9 @@ pub struct EditorPanel {
     language: &'static str,
     dirty: bool,
     autosave: Option<Task<()>>,
+    /// Left edge of this panel on screen, from the last frame: the editor's
+    /// text area is placed relative to it (see the separator in render).
+    left_edge: Rc<Cell<Option<Pixels>>>,
     _changes: Subscription,
 }
 
@@ -97,6 +105,7 @@ impl EditorPanel {
                 language,
                 dirty: false,
                 autosave: None,
+                left_edge: Rc::default(),
                 _changes: changes,
             }
         })
@@ -203,18 +212,28 @@ impl Focusable for EditorPanel {
 
 impl Render for EditorPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The separator between the line numbers and the code: a 1 px line
-        // drawn over the editor, in the middle of the gap before the text.
-        // The editor only knows where its text starts after a first layout.
-        let separator_x = self.state.read(cx).text_origin_offset().map(|x| x - GUTTER_GAP / 2.);
+        // The separator: a 1 px line drawn over the editor, in the middle of
+        // the gap right after the line numbers. From this panel's left edge:
+        // [inset][numbers][gap][fold arrows][code], where the inset is how far
+        // the editor's text area sits from the panel. All of it is only known
+        // after a first layout.
+        let state = self.state.read(cx);
+        let separator_x = match (state.text_origin_offset(), state.text_bounds(), self.left_edge.get()) {
+            (Some(code_offset), Some(text), Some(left)) => {
+                Some(text.origin.x - left + code_offset - FOLD_COLUMN - GUTTER_GAP / 2.)
+            }
+            _ => None,
+        };
         if separator_x.is_none() {
             window.request_animation_frame();
         }
         let border = cx.theme().border;
+        let left_edge = self.left_edge.clone();
         div()
             .relative()
             .size_full()
             .key_context("EditorPanel")
+            .on_prepaint(move |bounds, _, _| left_edge.set(Some(bounds.origin.x)))
             .on_action(cx.listener(|this, _: &Save, _, cx| this.save(cx)))
             .child(
                 Editor::new(&self.state)

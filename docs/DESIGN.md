@@ -181,3 +181,4 @@ Mêmes conditions, fichier de 300 lignes, médiane de 5 lancements : lancement *
 4. **Un changement de l'API Lua casse les extensions.** L'API a donc un numéro de version dès le départ.
 5. **La taille du projet.** Aucune finition avant l'étape 3.
 6. **Pas de signature payante :** macOS et Windows affichent un avertissement au premier lancement.
+7. **Une dépendance patchée :** `vendor/gpui-base` est gpui-base 0.11.0 avec une ligne changée (pas de guide d'indentation en colonne 0). À refaire à chaque mise à jour de gpui-kit, procédure dans `vendor/PATCHES.md`.

@@ -1,0 +1,14 @@
+--- a/src/input/editor/indent.rs
++++ b/src/input/editor/indent.rs
+@@ -136,7 +136,10 @@
+             let mut current_indents = vec![];
+             if line.len() > 0 {
+                 let indent_count = tab_size.indent_count(&line);
+-                for offset in (0..indent_count).step_by(tab_size.tab_size) {
++                // Horus patch: no guide at column 0. It sits right at the left
++                // edge of the code, next to the gutter separator, and reads as
++                // a stray space before every line (see vendor/PATCHES.md).
++                for offset in (tab_size.tab_size..indent_count).step_by(tab_size.tab_size) {
+                     let x = if indent_count > 0 {
+                         indent_width * offset as f32 / tab_size.tab_size as f32
+                     } else {

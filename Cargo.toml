@@ -22,6 +22,10 @@ gpui-kit = { version = "=0.11.0", features = [
 alacritty_terminal = "=0.26.0"
 futures = "0.3"
 
+# A local copy with one change (no indent guide at column 0); see vendor/PATCHES.md.
+[patch.crates-io]
+gpui-base = { path = "vendor/gpui-base" }
+
 # Dev builds: Horus itself compiles fast, dependencies are optimized once
 # (the UI stays smooth even in debug) and debug info stays light.
 [profile.dev]

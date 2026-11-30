@@ -86,6 +86,10 @@ pub struct TerminalPanel {
     cell: Size<Pixels>,
     scroll_remainder: f32,
     title: SharedString,
+    /// Forwards the terminal thread's events to the UI. Owned (not detached)
+    /// so that it is dropped on the UI thread with the panel: dropped from the
+    /// terminal thread instead, gpui aborts (seen in CI at test teardown).
+    _events: Task<()>,
 }
 
 impl TerminalPanel {
@@ -109,14 +113,13 @@ impl TerminalPanel {
             let sender = event_loop.channel();
             event_loop.spawn();
 
-            cx.spawn(async move |this, cx| {
+            let events = cx.spawn(async move |this, cx| {
                 while let Some(event) = rx.next().await {
                     if this.update(cx, |t: &mut TerminalPanel, cx| t.on_term_event(event, cx)).is_err() {
                         break;
                     }
                 }
-            })
-            .detach();
+            });
 
             Self {
                 focus_handle: cx.focus_handle(),
@@ -126,6 +129,7 @@ impl TerminalPanel {
                 cell,
                 scroll_remainder: 0.,
                 title: "Terminal".into(),
+                _events: events,
             }
         })
     }
@@ -283,6 +287,13 @@ impl TerminalPanel {
         }
 
         lines.into_iter().map(|(t, r)| (t.into(), r)).collect()
+    }
+}
+
+impl Drop for TerminalPanel {
+    /// Stops the terminal thread (and the shell) with the panel.
+    fn drop(&mut self) {
+        let _ = self.pty.send(Msg::Shutdown);
     }
 }
 
