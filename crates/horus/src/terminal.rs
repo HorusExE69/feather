@@ -138,14 +138,9 @@ impl TerminalPanel {
         match event {
             TermEvent::Wakeup => cx.notify(),
             TermEvent::PtyWrite(text) => self.write(text.into_bytes()),
-            TermEvent::Title(title) => {
-                self.title = title.into();
-                cx.notify();
-            }
-            TermEvent::ResetTitle => {
-                self.title = "Terminal".into();
-                cx.notify();
-            }
+            // The shell's own title (user@host:path | size | tty) is too long
+            // for a tab: the tab stays "Terminal".
+            TermEvent::Title(_) | TermEvent::ResetTitle => {}
             TermEvent::TextAreaSizeRequest(reply) => {
                 let answer = reply(window_size(self.size, self.cell));
                 self.write(answer.into_bytes());
@@ -423,6 +418,11 @@ impl Palette {
 impl BasePanel for TerminalPanel {
     fn panel_name(&self) -> &'static str {
         "Terminal"
+    }
+
+    /// Hidden with its shortcut rather than closed.
+    fn closable(&self, _: &App) -> bool {
+        false
     }
 }
 

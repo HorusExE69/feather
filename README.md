@@ -19,6 +19,7 @@ horus mon-projet/    # un dossier, un fichier, ou rien pour le dossier courant
 | `ctrl-shift-←` `→` `↓` | envoyer le panneau actif (terminal ou fichiers) à gauche, à droite, en bas |
 | `ctrl-shift-↑` | envoyer le panneau actif au centre, en onglet à côté de l'éditeur |
 | `ctrl-shift-v` | coller dans le terminal |
+| `ctrl-w` | fermer l'onglet du fichier (enregistré avant fermeture ; dans le terminal, `ctrl-w` reste au shell) |
 | `ctrl-s` | enregistrer (de toute façon, un fichier modifié s'enregistre tout seul une seconde après la dernière frappe) |
 | `ctrl-q` | quitter |
 

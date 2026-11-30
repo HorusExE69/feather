@@ -229,6 +229,11 @@ impl BasePanel for ExplorerPanel {
     fn panel_name(&self) -> &'static str {
         "Explorer"
     }
+
+    /// Hidden with its shortcut rather than closed.
+    fn closable(&self, _: &App) -> bool {
+        false
+    }
 }
 
 impl Panel for ExplorerPanel {

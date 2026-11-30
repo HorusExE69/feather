@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::{
     component::{
         Theme, ThemeMode,
-        dock::{BasePanel, DockArea, DockLayout, DockPlacement, DockSkin, PanelId},
+        dock::{BasePanel, DockArea, DockLayout, DockPlacement, DockSkin, Panel, PanelId, panel_handle},
     },
     *,
 };
@@ -24,6 +24,7 @@ actions!(
         ToggleExplorer,
         FocusEditor,
         FocusExplorer,
+        CloseTab,
         Quit,
         MovePanelLeft,
         MovePanelRight,
@@ -48,6 +49,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-1", FocusEditor, None),
         KeyBinding::new("ctrl-shift-e", FocusExplorer, None),
         KeyBinding::new("ctrl-q", Quit, None),
+        // Only in the editor: in the terminal, ctrl-w deletes the last word.
+        KeyBinding::new("ctrl-w", CloseTab, Some("EditorPanel")),
     ]);
     // Send the focused panel to an edge with ctrl-shift-arrow. Scoped to the
     // movable panels, so the editor keeps ctrl-shift-arrow for selecting
@@ -112,13 +115,28 @@ impl Workspace {
         let terminal = TerminalPanel::new(dir.clone(), window, cx);
         let explorer = ExplorerPanel::new(dir, cx);
 
+        let mut skin = None;
         let dock = cx.new(|cx| {
-            DockArea::new("horus", Some(1), window, cx).with_renderer(DockSkin::new(cx))
+            let s = DockSkin::new(cx);
+            skin = Some(s.clone());
+            DockArea::new("horus", Some(1), window, cx).with_renderer(s)
         });
+        // Only once the dock exists: these settings notify it.
+        if let Some(skin) = skin {
+            // A close (x) button on every closable tab, like VSCode.
+            skin.set_close_button_visible(true, cx);
+            // No leftover strip when the terminal is hidden: ctrl-` brings it back.
+            skin.set_collapsed_tab_bar_visible(false, cx);
+        }
         dock.update(cx, |area, cx| {
-            area.set_center(DockLayout::tabs().panel(editor.clone()), window, cx);
-            area.set_dock(DockPlacement::Left, DockLayout::tabs().panel(explorer.clone()), window, cx);
-            area.set_dock(DockPlacement::Bottom, DockLayout::tabs().panel(terminal.clone()), window, cx);
+            // panel_handle carries each panel's title and close button to the
+            // tab bar; a bare entity would show its internal name instead.
+            let center = DockLayout::tabs().panel_view(panel_handle(editor.clone()), cx);
+            let left = DockLayout::tabs().panel_view(panel_handle(explorer.clone()), cx);
+            let bottom = DockLayout::tabs().panel_view(panel_handle(terminal.clone()), cx);
+            area.set_center(center, window, cx);
+            area.set_dock(DockPlacement::Left, left, window, cx);
+            area.set_dock(DockPlacement::Bottom, bottom, window, cx);
             area.set_dock_size(DockPlacement::Left, px(220.), window, cx);
             area.set_dock_size(DockPlacement::Bottom, px(240.), window, cx);
         });
@@ -189,7 +207,7 @@ impl Workspace {
             .collect();
         let editor = EditorPanel::new(Some(path), window, cx);
         self.dock.update(cx, |d, cx| {
-            d.add_panel(editor.clone(), DockPlacement::Center, None, window, cx);
+            d.add_panel_view(panel_handle(editor.clone()), DockPlacement::Center, None, window, cx);
             for old in blank {
                 d.remove_panel(old, window, cx);
             }
@@ -228,6 +246,19 @@ impl Workspace {
             d.select_panel(PanelId::from(panel.entity_id()), window, cx);
         });
         panel.focus_handle(cx).focus(window, cx);
+    }
+
+    /// ctrl-w: closes the focused editor's tab (saving it first) and moves
+    /// to another open file.
+    fn close_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = self
+            .editors
+            .iter()
+            .find(|e| e.focus_handle(cx).contains_focused(window, cx) && self.is_in_dock(e, cx))
+            .cloned();
+        let Some(editor) = focused else { return };
+        self.dock.update(cx, |d, cx| d.remove_panel(editor, window, cx));
+        self.focus_editor(window, cx);
     }
 
     /// ctrl-1, like VSCode: back to the editor that last had focus.
@@ -340,6 +371,7 @@ impl Render for Workspace {
                 this.toggle_explorer(window, cx)
             }))
             .on_action(cx.listener(|this, _: &FocusEditor, window, cx| this.focus_editor(window, cx)))
+            .on_action(cx.listener(|this, _: &CloseTab, window, cx| this.close_tab(window, cx)))
             .on_action(cx.listener(|this, _: &FocusExplorer, window, cx| {
                 this.focus_explorer(window, cx)
             }))
@@ -363,7 +395,7 @@ impl Render for Workspace {
 
 /// Takes a panel out of its region and adds it to another one, opening that
 /// region if it was collapsed.
-fn rehome<P: BasePanel>(
+fn rehome<P: Panel>(
     dock: &mut DockArea,
     panel: Entity<P>,
     to: DockPlacement,
@@ -372,7 +404,7 @@ fn rehome<P: BasePanel>(
     cx: &mut Context<DockArea>,
 ) {
     dock.remove_panel(panel.clone(), window, cx);
-    dock.add_panel(panel, to, size, window, cx);
+    dock.add_panel_view(panel_handle(panel), to, size, window, cx);
     if to != DockPlacement::Center && !dock.is_dock_open(to) {
         dock.toggle_dock(to, window, cx);
     }
@@ -597,6 +629,48 @@ mod tests {
         cx.run_until_parked();
         assert!(!cx.update(|_, cx| editor.read(cx).is_dirty()));
         assert!(std::fs::read_to_string(&file).unwrap().starts_with("# x"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn tab_names(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+        cx.update(|_, cx| {
+            let w = workspace.read(cx);
+            let dock = w.dock.read(cx);
+            w.editors
+                .iter()
+                .filter_map(|e| dock.panel(gpui_kit::component::dock::PanelId::from(e.entity_id())))
+                .map(|p| {
+                    gpui_kit::component::dock::PanelHandle::of(p)
+                        .and_then(|h| h.tab_name(cx))
+                        .map(|n| n.to_string())
+                        .unwrap_or_else(|| "<no presentation>".into())
+                })
+                .collect()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn tabs_show_file_names_and_ctrl_w_closes_them(cx: &mut TestAppContext) {
+        let dir = project("tabs");
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| {
+                w.open_file(dir.join("src/main.c"), window, cx);
+                w.open_file(dir.join("Makefile"), window, cx);
+            })
+        });
+        assert_eq!(tab_names(&workspace, cx), ["main.c", "Makefile"]);
+
+        // ctrl-w closes the focused tab (Makefile) and focuses main.c.
+        cx.simulate_keystrokes("ctrl-w");
+        cx.run_until_parked();
+        assert_eq!(open_editors(&workspace, cx), ["main.c"]);
+        assert_eq!(focused(&workspace, cx), "editor");
+
+        // In the terminal, ctrl-w belongs to the shell: no tab closes.
+        cx.simulate_keystrokes("ctrl-` ctrl-w");
+        cx.run_until_parked();
+        assert_eq!(open_editors(&workspace, cx), ["main.c"]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

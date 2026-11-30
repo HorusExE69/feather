@@ -139,6 +139,11 @@ impl BasePanel for EditorPanel {
     fn panel_name(&self) -> &'static str {
         "Editor"
     }
+
+    /// Closing a tab never loses work: pending changes are saved first.
+    fn on_removed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.save(cx);
+    }
 }
 
 impl Panel for EditorPanel {
@@ -167,6 +172,7 @@ impl Render for EditorPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
+            .key_context("EditorPanel")
             .on_action(cx.listener(|this, _: &Save, _, cx| this.save(cx)))
             .child(Editor::new(&self.state).bordered(false).h(relative(1.)))
     }
