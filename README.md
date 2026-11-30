@@ -2,7 +2,31 @@
 
 Un éditeur de code rapide, minimaliste et entièrement personnalisable, pour Linux, macOS et Windows.
 
-> **État : étape 0 sur 6.** Pour l'instant, Horus n'est qu'une fenêtre vide qui sert à vérifier la compilation sur les trois systèmes. La conception complète et la feuille de route sont dans [docs/DESIGN.md](docs/DESIGN.md).
+> **État : étape 1 sur 6, prototype.** Horus contient un éditeur avec coloration (C, C++, Python, shell, TOML), un terminal et une liste de fichiers, dans des panneaux déplaçables. La conception complète et la feuille de route sont dans [docs/DESIGN.md](docs/DESIGN.md).
+
+## Essayer le prototype
+
+```sh
+horus fichier.c      # ou un dossier, ou rien pour le dossier courant
+```
+
+| Raccourci | Action |
+|---|---|
+| ``ctrl-` `` | afficher ou masquer le terminal |
+| `ctrl-b` | afficher ou masquer la liste des fichiers |
+| `ctrl-shift-v` | coller dans le terminal |
+| `ctrl-q` | quitter |
+
+Pour déplacer un panneau, glisse son onglet vers un autre bord ou vers le centre.
+
+## Mesurer les performances
+
+```sh
+python3 tools/gen-bench-file.py /tmp/big.c 100000   # un fichier C de 100 000 lignes
+python3 tools/bench.py ./target/release/horus /tmp/big.c
+```
+
+`horus --bench FICHIER` ouvre le fichier, le fait défiler, simule de la frappe, puis affiche chaque mesure à côté de son objectif. `tools/bench.py` le lance 5 fois et garde la médiane. Une fenêtre s'ouvre et se ferme toute seule : n'y touche pas pendant la mesure.
 
 ## Compiler Horus
 

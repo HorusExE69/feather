@@ -8,7 +8,15 @@ edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
-gpui-kit = "=0.11.0"
+gpui-kit = { version = "=0.11.0", features = [
+    "tree-sitter-c",
+    "tree-sitter-cpp",
+    "tree-sitter-python",
+    "tree-sitter-bash",
+    "tree-sitter-toml",
+] }
+alacritty_terminal = "=0.26.0"
+futures = "0.3"
 
 # Dev builds: Horus itself compiles fast, dependencies are optimized once
 # (the UI stays smooth even in debug) and debug info stays light.

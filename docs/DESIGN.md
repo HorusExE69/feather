@@ -136,6 +136,31 @@ cargo run
 
 Horus installé ne dépend jamais de `/goinfre`.
 
+## Mesures
+
+### Étape 1 (prototype), 30 novembre 2026
+
+Mesures prises sur un poste 42 Lyon (4 cœurs, Radeon RX 470, écran 4K à 60 Hz), en build release, avec `tools/bench.py` (médiane de 5 lancements). Le délai de frappe est mesuré depuis la modification du texte jusqu'à la fin du dessin de l'image : le traitement de l'événement clavier et l'affichage par le GPU s'y ajoutent.
+
+| Mesure | Objectif | Fichier de 300 lignes | Fichier de 100 000 lignes |
+|---|---|---|---|
+| Lancement jusqu'à la première image | < 300 ms | **282 ms** ✅ | 301 ms ≈ |
+| Mémoire | < 150 Mo | **127 Mo** ✅ | 188 Mo ❌ |
+| Ouverture du fichier | < 500 ms | 0 ms ✅ | 4 ms ✅ |
+| Frappe (médiane) | < 10 ms | **5,7 ms** ✅ | 9,7 ms ✅ |
+| Frappe (99e centile) | < 10 ms | **8,7 ms** ✅ | 14,1 ms ❌ |
+| Défilement | 60 images/s | 60, aucune en retard ✅ | 60, aucune en retard ✅ |
+| Pire image en défilant | < 25 ms | 21 ms ✅ | 22 ms ✅ |
+
+**Verdict : feu vert.** Sur des fichiers de taille normale, tous les objectifs sont tenus. Sur les fichiers géants (100 000 lignes), la mémoire et le 99e centile de frappe dépassent. Ce surcoût vient de la coloration Tree-sitter : sans coloration, la frappe reste sous 5,3 ms.
+
+**Ce que la mesure a appris :**
+- Le retour à la ligne automatique mesure chaque ligne à l'ouverture : 1,3 s de plus sur 100 000 lignes. Il est désactivé par défaut, comme dans VSCode.
+- Au tout premier lancement sur une machine, le pilote graphique compile ses shaders, ce qui prend plusieurs secondes une seule fois (14 s mesurées ici). Les lancements suivants profitent du cache.
+- La doc de l'éditeur de gpui-kit annonce un confort jusqu'à environ 50 000 lignes. Si les fichiers géants deviennent un vrai besoin, il faudra réduire le travail de coloration au-delà d'une certaine taille.
+
+**Pas encore mesuré :** la recherche dans le projet, qui n'existe pas encore (étape 2).
+
 ## Risques connus
 
 1. **gpui et gpui-kit sont en version 0.x et changent souvent** (gpui-kit sort une version par semaine). On fige les versions et on met à jour volontairement.

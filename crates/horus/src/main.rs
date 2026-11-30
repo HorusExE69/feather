@@ -1,39 +1,56 @@
 //! Horus: a fast, minimalist and fully customizable code editor.
 //!
-//! Step 0: an empty window, enough to check that Horus builds and starts
-//! on Linux, macOS and Windows.
+//! Step 1 prototype: an editor, a terminal and a file list in movable panels,
+//! plus `--bench` to measure the performance targets of docs/DESIGN.md.
 
-use gpui_kit::{component::label::Label, *};
+mod editor_panel;
+mod explorer;
+mod perf;
+mod terminal;
+mod workspace;
 
-struct Horus;
+use std::path::PathBuf;
 
-impl Render for Horus {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(Label::new("Horus"))
-    }
-}
+use gpui_kit::*;
 
 fn main() {
-    // `horus --version` lets CI check that the binary starts without a display.
-    if std::env::args().any(|a| a == "--version" || a == "-V") {
-        println!("horus {}", env!("CARGO_PKG_VERSION"));
-        return;
+    perf::mark_process_start();
+
+    let mut path = None;
+    let mut bench = false;
+    for arg in std::env::args().skip(1) {
+        match arg.as_str() {
+            // Lets CI check that the binary starts without a display.
+            "--version" | "-V" => {
+                println!("horus {}", env!("CARGO_PKG_VERSION"));
+                return;
+            }
+            "--bench" => bench = true,
+            _ => path = Some(PathBuf::from(arg)),
+        }
     }
 
-    gpui_kit::application().run(|cx| {
+    gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);
+        workspace::init(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
             }
         })
         .detach();
-        gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Horus))
-            .expect("failed to open window");
+
+        let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions { title: Some("Horus".into()), ..Default::default() }),
+            // Lets the desktop match the window with horus.desktop and its icon.
+            app_id: Some("horus".into()),
+            ..Default::default()
+        };
+        gpui_kit::open_window(options, cx, move |window, cx| {
+            cx.new(|cx| workspace::Workspace::new(path, bench, window, cx))
+        })
+        .expect("failed to open window");
     });
 }
