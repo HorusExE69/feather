@@ -38,8 +38,8 @@ Le TOML porte les données, le Lua porte le comportement. Tous les fichiers sont
 - **Disposition :** elle s'enregistre automatiquement sur chaque machine, ce n'est pas un réglage.
 - **Synchronisation :** un repo git privé, configuré dans `[sync] repo = "…"`. Horus récupère la config au lancement et envoie les changements 30 secondes après une modification. Les serveurs LSP et la disposition restent propres à chaque machine.
 - **Raccourcis par défaut :** ceux de VSCode, plus ceux qui déplacent les panneaux :
-  - `mod-alt-flèche` : envoyer le panneau actif sur un bord
-  - `mod-k` puis une flèche : passer le focus au panneau voisin
+  - `mod-k` puis une flèche : envoyer le panneau actif sur un bord (flèche du haut : au centre). Pas `ctrl-alt-flèche` comme prévu au départ : GNOME s'en sert pour changer d'espace de travail, donc Horus ne recevrait jamais ces touches
+  - `mod-k` puis `mod-flèche` : passer le focus au panneau voisin
   - `mod-k z` : mode zen
 - **Priorité :** une extension Lua peut déclarer des raccourcis, mais `keymap.toml` a toujours le dernier mot.
 
@@ -160,6 +160,11 @@ Mesures prises sur un poste 42 Lyon (4 cœurs, Radeon RX 470, écran 4K à 60 Hz
 - La doc de l'éditeur de gpui-kit annonce un confort jusqu'à environ 50 000 lignes. Si les fichiers géants deviennent un vrai besoin, il faudra réduire le travail de coloration au-delà d'une certaine taille.
 
 **Pas encore mesuré :** la recherche dans le projet, qui n'existe pas encore (étape 2).
+
+**Retours après le premier essai :**
+- Les icônes (flèches de repli, menus) étaient invisibles : il fallait enregistrer la source d'icônes de gpui-kit au démarrage.
+- gpui-kit interdit de glisser le seul panneau d'une zone, pour ne pas laisser de dock vide. Avec un panneau par zone, rien n'était glissable. On déplace donc avec `mod-k` puis une flèche, et une zone vidée se referme toute seule. Le glisser à la souris marche dès que deux panneaux partagent une zone. À revoir à l'étape 2 avec notre propre habillage.
+- En thème clair, les couleurs pastel du prompt Verdant étaient presque illisibles. Le thème sombre est donc le défaut, en attendant le choix dans `settings.toml`.
 
 ## Risques connus
 

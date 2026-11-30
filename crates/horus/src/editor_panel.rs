@@ -23,6 +23,7 @@ fn language_for(path: &std::path::Path) -> &'static str {
         "c" | "h" => "c",
         "cpp" | "cc" | "cxx" | "hpp" | "hh" => "cpp",
         "py" => "python",
+        "rs" => "rust",
         "sh" | "bash" | "zsh" => "bash",
         "toml" => "toml",
         _ => "text",

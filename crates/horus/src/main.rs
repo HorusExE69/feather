@@ -30,7 +30,8 @@ fn main() {
         }
     }
 
-    gpui_kit::application().run(move |cx| {
+    // Without the asset source every icon (dock arrows, menus) is invisible.
+    gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
         workspace::init(cx);
         cx.on_window_closed(|cx, _| {

@@ -4,17 +4,22 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::{
     component::{
-        Theme,
-        dock::{DockArea, DockLayout, DockPlacement, DockSkin},
+        Theme, ThemeMode,
+        dock::{BasePanel, DockArea, DockLayout, DockPlacement, DockSkin},
     },
     *,
 };
 
 use crate::{editor_panel::EditorPanel, explorer::ExplorerPanel, perf, terminal::TerminalPanel};
 
-actions!(horus, [ToggleTerminal, ToggleExplorer, Quit]);
+actions!(
+    horus,
+    [ToggleTerminal, ToggleExplorer, Quit, MovePanelLeft, MovePanelRight, MovePanelDown, MovePanelCenter]
+);
 
 pub fn init(cx: &mut App) {
+    // Dark until settings.toml lets you choose (step 2).
+    Theme::change(ThemeMode::Dark, None, cx);
     let theme = Theme::global_mut(cx);
     theme.mono_font_family = "JetBrainsMono Nerd Font".into();
     theme.mono_font_size = px(13.);
@@ -23,6 +28,13 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-`", ToggleTerminal, None),
         KeyBinding::new("ctrl-b", ToggleExplorer, None),
         KeyBinding::new("ctrl-q", Quit, None),
+        // Send the focused panel to an edge. Not ctrl-alt-arrows: GNOME uses
+        // them to switch workspaces. Bindings run before the terminal sees a
+        // key, so a pending ctrl-k never reaches the shell.
+        KeyBinding::new("ctrl-k left", MovePanelLeft, None),
+        KeyBinding::new("ctrl-k right", MovePanelRight, None),
+        KeyBinding::new("ctrl-k down", MovePanelDown, None),
+        KeyBinding::new("ctrl-k up", MovePanelCenter, None),
     ]);
     cx.on_action(|_: &Quit, cx| cx.quit());
 }
@@ -44,6 +56,8 @@ const TYPED_KEYS: u32 = 60;
 pub struct Workspace {
     dock: Entity<DockArea>,
     editor: Entity<EditorPanel>,
+    terminal: Entity<TerminalPanel>,
+    explorer: Entity<ExplorerPanel>,
     bench: Bench,
 }
 
@@ -72,8 +86,8 @@ impl Workspace {
         });
         dock.update(cx, |area, cx| {
             area.set_center(DockLayout::tabs().panel(editor.clone()), window, cx);
-            area.set_dock(DockPlacement::Left, DockLayout::tabs().panel(explorer), window, cx);
-            area.set_dock(DockPlacement::Bottom, DockLayout::tabs().panel(terminal), window, cx);
+            area.set_dock(DockPlacement::Left, DockLayout::tabs().panel(explorer.clone()), window, cx);
+            area.set_dock(DockPlacement::Bottom, DockLayout::tabs().panel(terminal.clone()), window, cx);
             area.set_dock_size(DockPlacement::Left, px(220.), window, cx);
             area.set_dock_size(DockPlacement::Bottom, px(240.), window, cx);
         });
@@ -81,7 +95,32 @@ impl Workspace {
         let editor_focus = editor.read(cx).state.focus_handle(cx);
         editor_focus.focus(window, cx);
 
-        Self { dock, editor, bench: if bench { Bench::Warmup(30) } else { Bench::Off } }
+        Self {
+            dock,
+            editor,
+            terminal,
+            explorer,
+            bench: if bench { Bench::Warmup(30) } else { Bench::Off },
+        }
+    }
+
+    /// Moves the focused panel (terminal or file list) to another region.
+    /// The editor stays in the center.
+    fn move_focused_panel(&mut self, to: DockPlacement, window: &mut Window, cx: &mut Context<Self>) {
+        let size = match to {
+            DockPlacement::Center => None,
+            DockPlacement::Bottom => Some(px(240.)),
+            _ => Some(px(320.)),
+        };
+        if self.terminal.focus_handle(cx).contains_focused(window, cx) {
+            let panel = self.terminal.clone();
+            self.dock.update(cx, |d, cx| rehome(d, panel, to, size, window, cx));
+            self.terminal.focus_handle(cx).focus(window, cx);
+        } else if self.explorer.focus_handle(cx).contains_focused(window, cx) {
+            let panel = self.explorer.clone();
+            self.dock.update(cx, |d, cx| rehome(d, panel, to, size, window, cx));
+            self.explorer.focus_handle(cx).focus(window, cx);
+        }
     }
 
     /// Advances the benchmark by one frame: warm up, scroll the editor one
@@ -138,8 +177,43 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ToggleExplorer, window, cx| {
                 this.dock.update(cx, |d, cx| d.toggle_dock(DockPlacement::Left, window, cx));
             }))
+            .on_action(cx.listener(|this, _: &MovePanelLeft, window, cx| {
+                this.move_focused_panel(DockPlacement::Left, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &MovePanelRight, window, cx| {
+                this.move_focused_panel(DockPlacement::Right, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &MovePanelDown, window, cx| {
+                this.move_focused_panel(DockPlacement::Bottom, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &MovePanelCenter, window, cx| {
+                this.move_focused_panel(DockPlacement::Center, window, cx)
+            }))
             .child(self.dock.clone())
             // Painted last: marks the end of each frame for the measurements.
             .child(canvas(|_, _, _| {}, |_, _, _, _| perf::frame_painted()).absolute().size_0())
+    }
+}
+
+/// Takes a panel out of its region and adds it to another one, opening that
+/// region if it was collapsed.
+fn rehome<P: BasePanel>(
+    dock: &mut DockArea,
+    panel: Entity<P>,
+    to: DockPlacement,
+    size: Option<Pixels>,
+    window: &mut Window,
+    cx: &mut Context<DockArea>,
+) {
+    dock.remove_panel(panel.clone(), window, cx);
+    dock.add_panel(panel, to, size, window, cx);
+    if to != DockPlacement::Center && !dock.is_dock_open(to) {
+        dock.toggle_dock(to, window, cx);
+    }
+    // A region left empty by the move would keep its space: close it.
+    for side in [DockPlacement::Left, DockPlacement::Right, DockPlacement::Bottom] {
+        if dock.has_dock(side) && dock.is_dock_open(side) && dock.is_empty(side, cx) {
+            dock.toggle_dock(side, window, cx);
+        }
     }
 }

@@ -2,7 +2,7 @@
 
 Un éditeur de code rapide, minimaliste et entièrement personnalisable, pour Linux, macOS et Windows.
 
-> **État : étape 1 sur 6, prototype.** Horus contient un éditeur avec coloration (C, C++, Python, shell, TOML), un terminal et une liste de fichiers, dans des panneaux déplaçables. La conception complète et la feuille de route sont dans [docs/DESIGN.md](docs/DESIGN.md).
+> **État : étape 1 sur 6, prototype.** Horus contient un éditeur avec coloration (C, C++, Python, Rust, shell, TOML), un terminal et une liste de fichiers, dans des panneaux déplaçables. La conception complète et la feuille de route sont dans [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Essayer le prototype
 
@@ -14,10 +14,12 @@ horus fichier.c      # ou un dossier, ou rien pour le dossier courant
 |---|---|
 | ``ctrl-` `` | afficher ou masquer le terminal |
 | `ctrl-b` | afficher ou masquer la liste des fichiers |
+| `ctrl-k` puis `←` `→` `↓` | envoyer le panneau actif (terminal ou fichiers) à gauche, à droite, en bas |
+| `ctrl-k` puis `↑` | envoyer le panneau actif au centre, en onglet à côté de l'éditeur |
 | `ctrl-shift-v` | coller dans le terminal |
 | `ctrl-q` | quitter |
 
-Pour déplacer un panneau, glisse son onglet vers un autre bord ou vers le centre.
+Clique dans le terminal ou la liste de fichiers pour lui donner le focus, puis utilise `ctrl-k` et une flèche. Le glisser à la souris marche quand deux panneaux partagent la même zone : gpui-kit refuse de vider une zone en glissant son dernier panneau.
 
 ## Mesurer les performances
 
