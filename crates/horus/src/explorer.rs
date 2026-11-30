@@ -297,7 +297,7 @@ mod tests {
 
     #[test]
     fn folders_come_first_and_hidden_files_are_left_out() {
-        let dir = std::env::temp_dir().join(format!("horus-explorer-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("horus-test-read-folder-{}", std::process::id()));
         fs::create_dir_all(dir.join("src")).unwrap();
         fs::write(dir.join("Makefile"), "").unwrap();
         fs::write(dir.join("a.c"), "").unwrap();

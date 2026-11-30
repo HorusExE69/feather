@@ -60,7 +60,16 @@ jobs:
       # Headless UI tests (simulated keyboard and focus). Linux only for now.
       - name: Test
         if: runner.os == 'Linux'
-        run: cargo test --locked
+        shell: bash
+        run: |
+          set -o pipefail
+          # On failure, the panic lines become annotations, which can be
+          # read without signing in (unlike the raw log).
+          if ! cargo test --locked 2>&1 | tee test.log; then
+            grep -E "panicked|FAILED|assertion|left:|right:" test.log | head -20 |
+              while IFS= read -r line; do echo "::error::$line"; done
+            exit 1
+          fi
 
       - name: Smoke test
         if: matrix.smoke

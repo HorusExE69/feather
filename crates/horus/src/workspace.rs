@@ -541,9 +541,10 @@ mod tests {
         assert_eq!(focused(&workspace, cx), "editor");
     }
 
-    /// A throwaway project: src/main.c and a Makefile.
+    /// A throwaway project: src/main.c and a Makefile, in a folder no other
+    /// test uses (tests run in parallel and delete their folder at the end).
     fn project(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("horus-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("horus-test-workspace-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("src/main.c"), "int main(void)\n{\n}\n").unwrap();
