@@ -81,15 +81,14 @@ fn measure_cell(window: &mut Window) -> Size<Pixels> {
 pub struct TerminalPanel {
     focus_handle: FocusHandle,
     term: Arc<FairMutex<Term<Proxy>>>,
-    pty: EventLoopSender,
+    /// The shell's terminal thread; `None` in tests (see `spawn_shell`).
+    pty: Option<EventLoopSender>,
     size: GridSize,
     cell: Size<Pixels>,
     scroll_remainder: f32,
     title: SharedString,
-    /// Forwards the terminal thread's events to the UI. Owned (not detached)
-    /// so that it is dropped on the UI thread with the panel: dropped from the
-    /// terminal thread instead, gpui aborts (seen in CI at test teardown).
-    _events: Task<()>,
+    /// Forwards the terminal thread's events to the UI, owned by the panel.
+    _events: Option<Task<()>>,
 }
 
 impl TerminalPanel {
@@ -102,24 +101,34 @@ impl TerminalPanel {
             let config = Config { scrolling_history: 10_000, ..Config::default() };
             let term = Arc::new(FairMutex::new(Term::new(config, &size, proxy.clone())));
 
-            let mut options = tty::Options::default();
-            options.working_directory = Some(cwd);
-            options.env.insert("TERM".into(), "xterm-256color".into());
-            options.env.insert("COLORTERM".into(), "truecolor".into());
-            let pty = tty::new(&options, window_size(size, cell), 0)
-                .expect("failed to open a pseudo-terminal");
-            let event_loop = EventLoop::new(term.clone(), proxy, pty, false, false)
-                .expect("failed to start the terminal");
-            let sender = event_loop.channel();
-            event_loop.spawn();
-
-            let events = cx.spawn(async move |this, cx| {
-                while let Some(event) = rx.next().await {
-                    if this.update(cx, |t: &mut TerminalPanel, cx| t.on_term_event(event, cx)).is_err() {
-                        break;
+            // Tests run without a shell. A real one writes whenever it likes,
+            // so its thread could wake the UI task after a test has ended; the
+            // test scheduler then drops that task off the UI thread and gpui
+            // aborts (seen in CI, randomly).
+            let spawn_shell = !cfg!(test);
+            let (sender, events) = if spawn_shell {
+                let mut options = tty::Options::default();
+                options.working_directory = Some(cwd);
+                options.env.insert("TERM".into(), "xterm-256color".into());
+                options.env.insert("COLORTERM".into(), "truecolor".into());
+                let pty = tty::new(&options, window_size(size, cell), 0)
+                    .expect("failed to open a pseudo-terminal");
+                let event_loop = EventLoop::new(term.clone(), proxy, pty, false, false)
+                    .expect("failed to start the terminal");
+                let sender = event_loop.channel();
+                event_loop.spawn();
+                let events = cx.spawn(async move |this, cx| {
+                    while let Some(event) = rx.next().await {
+                        if this.update(cx, |t: &mut TerminalPanel, cx| t.on_term_event(event, cx)).is_err() {
+                            break;
+                        }
                     }
-                }
-            });
+                });
+                (Some(sender), Some(events))
+            } else {
+                let _ = (cwd, proxy);
+                (None, None)
+            };
 
             Self {
                 focus_handle: cx.focus_handle(),
@@ -134,8 +143,14 @@ impl TerminalPanel {
         })
     }
 
+    fn send(&self, message: Msg) {
+        if let Some(pty) = &self.pty {
+            let _ = pty.send(message);
+        }
+    }
+
     fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
-        let _ = self.pty.send(Msg::Input(bytes.into()));
+        self.send(Msg::Input(bytes.into()));
     }
 
     fn on_term_event(&mut self, event: TermEvent, cx: &mut Context<Self>) {
@@ -173,7 +188,7 @@ impl TerminalPanel {
         if size != self.size {
             self.size = size;
             self.term.lock().resize(size);
-            let _ = self.pty.send(Msg::Resize(window_size(size, self.cell)));
+            self.send(Msg::Resize(window_size(size, self.cell)));
             cx.notify();
         }
     }
@@ -293,7 +308,7 @@ impl TerminalPanel {
 impl Drop for TerminalPanel {
     /// Stops the terminal thread (and the shell) with the panel.
     fn drop(&mut self) {
-        let _ = self.pty.send(Msg::Shutdown);
+        self.send(Msg::Shutdown);
     }
 }
 

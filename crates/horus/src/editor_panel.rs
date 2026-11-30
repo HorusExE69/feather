@@ -20,12 +20,37 @@ use gpui_kit::{
     *,
 };
 
-use crate::perf;
+use crate::{edit, perf};
 
-actions!(editor, [Save]);
+actions!(
+    editor,
+    [
+        Save,
+        ToggleComment,
+        MoveLineUp,
+        MoveLineDown,
+        DuplicateLine,
+        DeleteLine,
+        SelectLine,
+        SelectNextOccurrence,
+    ]
+);
 
 pub fn init(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("ctrl-s", Save, None)]);
+    let editor = Some("EditorPanel");
+    cx.bind_keys([
+        KeyBinding::new("ctrl-s", Save, None),
+        // VSCode's editing shortcuts. shift-alt-up/down (add a cursor) come
+        // with gpui-kit's editor. Duplicating is ctrl-shift-d: VSCode Linux's
+        // ctrl-shift-alt-up/down moves windows between GNOME workspaces.
+        KeyBinding::new("ctrl-/", ToggleComment, editor),
+        KeyBinding::new("alt-up", MoveLineUp, editor),
+        KeyBinding::new("alt-down", MoveLineDown, editor),
+        KeyBinding::new("ctrl-shift-d", DuplicateLine, editor),
+        KeyBinding::new("ctrl-shift-k", DeleteLine, editor),
+        KeyBinding::new("ctrl-l", SelectLine, editor),
+        KeyBinding::new("ctrl-d", SelectNextOccurrence, editor),
+    ]);
 }
 
 const AUTOSAVE_DELAY: Duration = Duration::from_millis(1000);
@@ -169,6 +194,50 @@ impl EditorPanel {
         }
     }
 
+    /// The line comment of the language, for ctrl-/.
+    fn comment_prefix(&self) -> Option<&'static str> {
+        match self.language {
+            "c" | "cpp" | "rust" => Some("//"),
+            "python" | "bash" | "make" | "toml" => Some("#"),
+            _ => None,
+        }
+    }
+
+    /// Runs a line command on the text and selection: one replace (a single
+    /// undo step), then the new selection.
+    fn run(
+        &mut self,
+        command: impl FnOnce(&gpui_kit::base::input::Rope, std::ops::Range<usize>) -> Option<edit::Edit>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let state = self.state.read(cx);
+        let Some(edit) = command(state.text(), state.selected_range()) else { return };
+        self.state.update(cx, |s, cx| {
+            s.set_selected_range(edit.range, cx);
+            s.replace(edit.text, window, cx);
+            s.set_selected_range(edit.selection, cx);
+        });
+    }
+
+    fn select(
+        &mut self,
+        command: impl FnOnce(&gpui_kit::base::input::Rope, std::ops::Range<usize>) -> Option<std::ops::Range<usize>>,
+        add: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let state = self.state.read(cx);
+        let Some(range) = command(state.text(), state.selected_range()) else { return };
+        let extend = add && !state.selected_range().is_empty();
+        self.state.update(cx, |s, cx| {
+            if extend {
+                s.add_selection(range, cx)
+            } else {
+                s.set_selected_range(range, cx)
+            }
+        });
+    }
+
     fn tab_label(&self) -> SharedString {
         if self.is_dirty() { format!("{} ●", self.name).into() } else { self.name.clone() }
     }
@@ -232,6 +301,29 @@ impl Render for EditorPanel {
             .key_context("EditorPanel")
             .on_prepaint(move |bounds, _, _| left_edge.set(Some(bounds.origin.x)))
             .on_action(cx.listener(|this, _: &Save, _, cx| this.save(cx)))
+            .on_action(cx.listener(|this, _: &ToggleComment, window, cx| {
+                if let Some(prefix) = this.comment_prefix() {
+                    this.run(|t, sel| edit::toggle_comment(t, sel, prefix), window, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &MoveLineUp, window, cx| {
+                this.run(|t, sel| edit::move_lines(t, sel, true), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &MoveLineDown, window, cx| {
+                this.run(|t, sel| edit::move_lines(t, sel, false), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &DuplicateLine, window, cx| {
+                this.run(|t, sel| Some(edit::duplicate_lines(t, sel)), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &DeleteLine, window, cx| {
+                this.run(|t, sel| Some(edit::delete_lines(t, sel)), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &SelectLine, _, cx| {
+                this.select(|t, sel| Some(edit::select_line(t, sel)), false, cx)
+            }))
+            .on_action(cx.listener(|this, _: &SelectNextOccurrence, _, cx| {
+                this.select(edit::next_occurrence, true, cx)
+            }))
             .child(
                 Editor::new(&self.state)
                     .bordered(false)

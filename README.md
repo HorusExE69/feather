@@ -23,6 +23,19 @@ horus mon-projet/    # un dossier, un fichier, ou rien pour le dossier courant
 | `ctrl-s` | enregistrer (de toute façon, un fichier modifié s'enregistre tout seul une seconde après la dernière frappe) |
 | `ctrl-q` | quitter |
 
+Dans l'éditeur, les raccourcis d'édition de VSCode :
+
+| Raccourci | Action |
+|---|---|
+| `ctrl-/` | commenter ou décommenter les lignes (`//` en C, C++, Rust ; `#` en Python, shell, Makefile, TOML) |
+| `alt-↑` `alt-↓` | déplacer la ligne (ou les lignes sélectionnées) |
+| `ctrl-shift-d` | dupliquer la ligne en dessous |
+| `ctrl-shift-k` | supprimer la ligne |
+| `ctrl-l` | sélectionner la ligne (rappuyer étend d'une ligne) |
+| `ctrl-d` | sélectionner le mot, puis l'occurrence suivante (multi-curseur) |
+| `shift-alt-↑` `shift-alt-↓` | ajouter un curseur au-dessus, en dessous |
+| `ctrl-z` / `ctrl-shift-z` | annuler / rétablir (chaque commande ci-dessus s'annule d'un coup) |
+
 La fenêtre a une seule barre fine en haut (nom du projet et boutons de fenêtre, à la place de la barre du système) et une barre d'état en bas : branche git, langage du fichier, ligne et colonne du curseur.
 
 Dans l'explorateur : un clic sur un dossier le déplie, un clic sur un fichier l'ouvre dans un onglet. Au clavier, `↑` `↓` pour se déplacer, `→` pour déplier, `←` pour replier ou remonter, `Entrée` pour ouvrir. Un `●` dans l'onglet signale un fichier pas encore enregistré.

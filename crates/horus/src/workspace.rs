@@ -781,4 +781,44 @@ mod tests {
         assert_eq!(open_editors(&workspace, cx), ["main.c"]);
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    #[gpui_kit::test]
+    fn vscode_editing_shortcuts_edit_the_file(cx: &mut TestAppContext) {
+        let dir = project("editing");
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| w.open_file(dir.join("src/main.c"), window, cx))
+        });
+        let editor = cx.update(|_, cx| workspace.read(cx).active_editor.clone().unwrap());
+        let text = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| editor.read(cx).state.read(cx).value().to_string())
+        };
+        cx.update(|_, cx| {
+            let state = editor.read(cx).state.clone();
+            state.update(cx, |s, cx| s.set_selected_range(0..0, cx));
+        });
+        let original = "int main(void)\n{\n}\n";
+        assert_eq!(text(cx), original);
+
+        cx.simulate_keystrokes("ctrl-/");
+        assert_eq!(text(cx), "// int main(void)\n{\n}\n");
+        cx.simulate_keystrokes("ctrl-/");
+        assert_eq!(text(cx), original);
+
+        cx.simulate_keystrokes("alt-down");
+        assert_eq!(text(cx), "{\nint main(void)\n}\n");
+        cx.simulate_keystrokes("ctrl-z");
+        assert_eq!(text(cx), original, "one undo reverts the whole move");
+
+        // Undo selects the restored lines: back to a plain cursor on line 1.
+        cx.update(|_, cx| {
+            let state = editor.read(cx).state.clone();
+            state.update(cx, |s, cx| s.set_selected_range(0..0, cx));
+        });
+        cx.simulate_keystrokes("ctrl-shift-d");
+        assert_eq!(text(cx), "int main(void)\nint main(void)\n{\n}\n");
+        cx.simulate_keystrokes("ctrl-shift-k");
+        assert_eq!(text(cx), original);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

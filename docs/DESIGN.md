@@ -86,7 +86,7 @@ Chaque serveur installable est décrit par une recette `github`, `npm` ou `pip`.
 - commande `horus .` / `horus fichier:ligne`
 - extensions 42 fournies : norminette, header 42, compteur de lignes par fonction
 
-**Raccourcis d'édition à la VSCode (étape 2, à écrire : l'éditeur de gpui-kit ne les fournit pas) :** `mod-/` commenter ou décommenter (`//` en C, C++ et Rust, `#` en Python, shell, Makefile et TOML), `alt-↑` `alt-↓` déplacer la ligne, `shift-alt-↑` `shift-alt-↓` dupliquer la ligne, `mod-shift-k` supprimer la ligne, `mod-d` sélectionner l'occurrence suivante, `mod-l` sélectionner la ligne, `mod-g` aller à la ligne. Le multi-curseur existe déjà dans l'éditeur de gpui-kit (ajouter un curseur au-dessus ou en dessous) : il ne manque que les raccourcis.
+**Raccourcis d'édition à la VSCode (étape 2, faits, `src/edit.rs`) :** `mod-/` commenter ou décommenter (`//` en C, C++ et Rust, `#` en Python, shell, Makefile et TOML), `alt-↑` `alt-↓` déplacer la ligne, `mod-shift-d` dupliquer la ligne, `mod-shift-k` supprimer la ligne, `mod-l` sélectionner la ligne, `mod-d` sélectionner l'occurrence suivante. Le multi-curseur vient de l'éditeur de gpui-kit : `shift-alt-↑` `shift-alt-↓`, comme dans VSCode sous Linux. La duplication n'est pas sur `shift-alt` (pris par le multi-curseur) ni sur `ctrl-shift-alt-↑` comme dans VSCode Linux, car GNOME s'en sert pour déplacer une fenêtre d'espace de travail. Reste `mod-g` (aller à la ligne), qui viendra avec la palette.
 
 **Plus tard :** Copilot (désactivé par défaut), mode Vim, références et renommage, formatage.
 
