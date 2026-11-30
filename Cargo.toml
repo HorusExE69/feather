@@ -15,6 +15,9 @@ gpui-kit = { version = "=0.11.0", features = [
     "tree-sitter-rust",
     "tree-sitter-bash",
     "tree-sitter-toml",
+    "tree-sitter-make",
+    "tree-sitter-markdown",
+    "tree-sitter-markdown-inline",
 ] }
 alacritty_terminal = "=0.26.0"
 futures = "0.3"

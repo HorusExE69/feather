@@ -1,24 +1,47 @@
 //! The code editor panel: one file in a gpui-kit editor.
+//!
+//! ctrl-s saves. A change marks the tab with a dot and saves on its own one
+//! second after the last keystroke (like VSCode's `files.autoSave:
+//! afterDelay`); settings.toml will make that configurable.
 
-use std::{path::PathBuf, time::Instant};
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
 use gpui_kit::{
     component::{
         dock::{BasePanel, Panel, PanelEvent},
-        input::{Editor, EditorState, TabSize},
+        input::{Editor, EditorState, InputEvent, TabSize},
     },
     *,
 };
 
 use crate::perf;
 
-pub struct EditorPanel {
-    pub state: Entity<EditorState>,
-    name: SharedString,
+actions!(editor, [Save]);
+
+pub fn init(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("ctrl-s", Save, None)]);
 }
 
-/// Tree-sitter language for a file extension.
-fn language_for(path: &std::path::Path) -> &'static str {
+const AUTOSAVE_DELAY: Duration = Duration::from_millis(1000);
+
+pub struct EditorPanel {
+    pub state: Entity<EditorState>,
+    path: Option<PathBuf>,
+    name: SharedString,
+    dirty: bool,
+    autosave: Option<Task<()>>,
+    _changes: Subscription,
+}
+
+/// Tree-sitter language for a file.
+fn language_for(path: &Path) -> &'static str {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if name == "Makefile" || name == "makefile" || name.ends_with(".mk") {
+        return "make";
+    }
     match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
         "c" | "h" => "c",
         "cpp" | "cc" | "cxx" | "hpp" | "hh" => "cpp",
@@ -26,6 +49,7 @@ fn language_for(path: &std::path::Path) -> &'static str {
         "rs" => "rust",
         "sh" | "bash" | "zsh" => "bash",
         "toml" => "toml",
+        "md" => "markdown",
         _ => "text",
     }
 }
@@ -57,8 +81,57 @@ impl EditorPanel {
                 .and_then(|p| p.file_name())
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_else(|| "sans titre".into());
-            Self { state, name: name.into() }
+            let changes = cx.subscribe(&state, |this: &mut Self, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.changed(cx);
+                }
+            });
+            Self { state, path, name: name.into(), dirty: false, autosave: None, _changes: changes }
         })
+    }
+
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    /// True for an untitled editor nobody typed in: opening a file replaces it.
+    pub fn is_blank(&self, cx: &App) -> bool {
+        self.path.is_none() && self.state.read(cx).value().is_empty()
+    }
+
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        self.dirty = true;
+        cx.notify();
+        if self.path.is_some() {
+            self.autosave = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(AUTOSAVE_DELAY).await;
+                this.update(cx, |this: &mut Self, cx| this.save(cx)).ok();
+            }));
+        }
+    }
+
+    pub fn save(&mut self, cx: &mut Context<Self>) {
+        self.autosave = None;
+        let Some(path) = &self.path else { return };
+        if !self.dirty {
+            return;
+        }
+        let text = self.state.read(cx).value();
+        match std::fs::write(path, text.as_bytes()) {
+            Ok(()) => {
+                self.dirty = false;
+                cx.notify();
+            }
+            Err(err) => eprintln!("horus: could not save {}: {err}", path.display()),
+        }
+    }
+
+    fn tab_label(&self) -> SharedString {
+        if self.is_dirty() { format!("{} ●", self.name).into() } else { self.name.clone() }
     }
 }
 
@@ -70,11 +143,11 @@ impl BasePanel for EditorPanel {
 
 impl Panel for EditorPanel {
     fn tab_name(&self, _: &App) -> Option<SharedString> {
-        Some(self.name.clone())
+        Some(self.tab_label())
     }
 
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        self.name.clone()
+        self.tab_label()
     }
 
     fn inner_padding(&self, _: &App) -> bool {
@@ -91,9 +164,26 @@ impl Focusable for EditorPanel {
 }
 
 impl Render for EditorPanel {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
+            .on_action(cx.listener(|this, _: &Save, _, cx| this.save(cx)))
             .child(Editor::new(&self.state).bordered(false).h(relative(1.)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::language_for;
+
+    #[test]
+    fn languages_follow_the_file_name() {
+        assert_eq!(language_for(Path::new("src/main.c")), "c");
+        assert_eq!(language_for(Path::new("libft.h")), "c");
+        assert_eq!(language_for(Path::new("Makefile")), "make");
+        assert_eq!(language_for(Path::new("a.py")), "python");
+        assert_eq!(language_for(Path::new("notes")), "text");
     }
 }

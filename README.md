@@ -2,12 +2,12 @@
 
 Un éditeur de code rapide, minimaliste et entièrement personnalisable, pour Linux, macOS et Windows.
 
-> **État : étape 1 sur 6, prototype.** Horus contient un éditeur avec coloration (C, C++, Python, Rust, shell, TOML), un terminal et une liste de fichiers, dans des panneaux déplaçables. La conception complète et la feuille de route sont dans [docs/DESIGN.md](docs/DESIGN.md).
+> **État : étape 2 sur 6, en cours.** Horus contient un explorateur de fichiers, un éditeur en onglets avec coloration (C, C++, Python, Rust, shell, Makefile, Markdown, TOML) et sauvegarde automatique, et un terminal, dans des panneaux déplaçables. La conception complète et la feuille de route sont dans [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Essayer le prototype
 
 ```sh
-horus fichier.c      # ou un dossier, ou rien pour le dossier courant
+horus mon-projet/    # un dossier, un fichier, ou rien pour le dossier courant
 ```
 
 | Raccourci | Action |
@@ -19,7 +19,10 @@ horus fichier.c      # ou un dossier, ou rien pour le dossier courant
 | `ctrl-shift-←` `→` `↓` | envoyer le panneau actif (terminal ou fichiers) à gauche, à droite, en bas |
 | `ctrl-shift-↑` | envoyer le panneau actif au centre, en onglet à côté de l'éditeur |
 | `ctrl-shift-v` | coller dans le terminal |
+| `ctrl-s` | enregistrer (de toute façon, un fichier modifié s'enregistre tout seul une seconde après la dernière frappe) |
 | `ctrl-q` | quitter |
+
+Dans l'explorateur : un clic sur un dossier le déplie, un clic sur un fichier l'ouvre dans un onglet. Au clavier, `↑` `↓` pour se déplacer, `→` pour déplier, `←` pour replier ou remonter, `Entrée` pour ouvrir. Un `●` dans l'onglet signale un fichier pas encore enregistré.
 
 Clique dans le terminal ou la liste de fichiers pour lui donner le focus, puis utilise `ctrl-shift` et une flèche. Dans l'éditeur, `ctrl-shift-flèche` garde son rôle habituel : sélectionner mot par mot. Le glisser à la souris marche quand deux panneaux partagent la même zone : gpui-kit refuse de vider une zone en glissant son dernier panneau.
 

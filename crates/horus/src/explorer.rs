@@ -1,38 +1,229 @@
-//! A minimal file list. The real explorer (tree, opening files) is step 2.
+//! The file explorer: a tree of the project, loaded as folders are expanded.
+//!
+//! Mouse: a click on a folder expands or collapses it, a click on a file
+//! opens it. Keyboard (when the explorer has focus), like VSCode: up/down
+//! move the selection, right expands, left collapses or goes to the parent,
+//! enter opens.
 
-use std::path::PathBuf;
+use std::{
+    collections::HashSet,
+    ops::Range,
+    path::{Path, PathBuf},
+};
 
 use gpui_kit::{
     component::{
-        ActiveTheme as _,
+        ActiveTheme as _, Icon, IconName,
         dock::{BasePanel, Panel, PanelEvent},
     },
     prelude::FluentBuilder as _,
     *,
 };
 
+actions!(explorer, [SelectPrevious, SelectNext, Expand, Collapse, Open]);
+
+pub fn init(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("up", SelectPrevious, Some("Explorer")),
+        KeyBinding::new("down", SelectNext, Some("Explorer")),
+        KeyBinding::new("right", Expand, Some("Explorer")),
+        KeyBinding::new("left", Collapse, Some("Explorer")),
+        KeyBinding::new("enter", Open, Some("Explorer")),
+    ]);
+}
+
+/// Sent to the workspace when a file should open in the editor.
+pub enum ExplorerEvent {
+    OpenFile(PathBuf),
+}
+
+struct Row {
+    path: PathBuf,
+    name: SharedString,
+    depth: usize,
+    is_dir: bool,
+}
+
 pub struct ExplorerPanel {
     focus_handle: FocusHandle,
-    entries: Vec<(SharedString, bool)>,
+    root: PathBuf,
+    expanded: HashSet<PathBuf>,
+    rows: Vec<Row>,
+    selected: usize,
+    active_file: Option<PathBuf>,
+    scroll: UniformListScrollHandle,
+}
+
+const ROW_HEIGHT: f32 = 24.;
+const INDENT: f32 = 12.;
+
+/// Entries of a folder: folders first, then files, case-insensitive,
+/// hidden files left out.
+fn read_folder(dir: &Path) -> Vec<(PathBuf, bool)> {
+    let mut entries: Vec<(PathBuf, bool)> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+                .map(|e| {
+                    let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
+                    (e.path(), is_dir)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    entries.sort_by_cached_key(|(path, is_dir)| {
+        let name = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        (!is_dir, name)
+    });
+    entries
 }
 
 impl ExplorerPanel {
-    pub fn new(dir: PathBuf, cx: &mut App) -> Entity<Self> {
-        let mut entries: Vec<(SharedString, bool)> = std::fs::read_dir(&dir)
-            .map(|rd| {
-                rd.flatten()
-                    .map(|e| {
-                        let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
-                        (e.file_name().to_string_lossy().to_string().into(), is_dir)
-                    })
-                    .filter(|(name, _): &(SharedString, bool)| !name.starts_with('.'))
-                    .collect()
-            })
-            .unwrap_or_default();
-        entries.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-        cx.new(|cx| Self { focus_handle: cx.focus_handle(), entries })
+    pub fn new(root: PathBuf, cx: &mut App) -> Entity<Self> {
+        cx.new(|cx| {
+            let mut this = Self {
+                focus_handle: cx.focus_handle(),
+                root,
+                expanded: HashSet::new(),
+                rows: Vec::new(),
+                selected: 0,
+                active_file: None,
+                scroll: UniformListScrollHandle::new(),
+            };
+            this.rebuild();
+            this
+        })
+    }
+
+    fn rebuild(&mut self) {
+        let selected_path = self.rows.get(self.selected).map(|r| r.path.clone());
+        self.rows.clear();
+        let root = self.root.clone();
+        self.push_children(&root, 0);
+        if let Some(path) = selected_path {
+            if let Some(ix) = self.rows.iter().position(|r| r.path == path) {
+                self.selected = ix;
+            }
+        }
+        self.selected = self.selected.min(self.rows.len().saturating_sub(1));
+    }
+
+    fn push_children(&mut self, dir: &Path, depth: usize) {
+        for (path, is_dir) in read_folder(dir) {
+            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let expanded = is_dir && self.expanded.contains(&path);
+            self.rows.push(Row { path: path.clone(), name: name.into(), depth, is_dir });
+            if expanded {
+                self.push_children(&path, depth + 1);
+            }
+        }
+    }
+
+    /// Highlights the file shown in the editor, expanding its folders.
+    pub fn set_active_file(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+        if let Some(path) = &path {
+            let mut dir = path.parent();
+            while let Some(d) = dir {
+                if !d.starts_with(&self.root) || d == self.root {
+                    break;
+                }
+                self.expanded.insert(d.to_path_buf());
+                dir = d.parent();
+            }
+            self.rebuild();
+            if let Some(ix) = self.rows.iter().position(|r| &r.path == path) {
+                self.selected = ix;
+                self.scroll.scroll_to_item(ix, ScrollStrategy::Center);
+            }
+        }
+        self.active_file = path;
+        cx.notify();
+    }
+
+    fn select(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if ix < self.rows.len() {
+            self.selected = ix;
+            self.scroll.scroll_to_item(ix, ScrollStrategy::Center);
+            cx.notify();
+        }
+    }
+
+    /// A folder toggles, a file opens.
+    fn activate(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(row) = self.rows.get(ix) else { return };
+        self.selected = ix;
+        if row.is_dir {
+            let path = row.path.clone();
+            if !self.expanded.remove(&path) {
+                self.expanded.insert(path);
+            }
+            self.rebuild();
+        } else {
+            cx.emit(ExplorerEvent::OpenFile(row.path.clone()));
+        }
+        cx.notify();
+    }
+
+    fn expand(&mut self, _: &Expand, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(row) = self.rows.get(self.selected) else { return };
+        if !row.is_dir {
+            return;
+        }
+        if self.expanded.contains(&row.path) {
+            self.select(self.selected + 1, cx);
+        } else {
+            self.activate(self.selected, cx);
+        }
+    }
+
+    fn collapse(&mut self, _: &Collapse, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(row) = self.rows.get(self.selected) else { return };
+        if row.is_dir && self.expanded.contains(&row.path) {
+            self.activate(self.selected, cx);
+        } else if let Some(parent) = row.path.parent().map(Path::to_path_buf) {
+            if let Some(ix) = self.rows.iter().position(|r| r.path == parent) {
+                self.select(ix, cx);
+            }
+        }
+    }
+
+    fn render_row(&self, ix: usize, focused: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let theme = cx.theme();
+        let row = &self.rows[ix];
+        let is_selected = ix == self.selected;
+        let is_active = self.active_file.as_ref() == Some(&row.path);
+        let icon = match (row.is_dir, self.expanded.contains(&row.path)) {
+            (true, true) => IconName::ChevronDown,
+            (true, false) => IconName::ChevronRight,
+            (false, _) => IconName::File,
+        };
+        let (muted, hover, active_bg) = (theme.muted_foreground, theme.list_hover, theme.list_active);
+
+        div()
+            .id(ix)
+            .w_full()
+            .h(px(ROW_HEIGHT))
+            .pl(px(8. + row.depth as f32 * INDENT))
+            .pr_2()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .whitespace_nowrap()
+            .overflow_hidden()
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .when(is_active, move |d| d.bg(active_bg.opacity(0.6)))
+            .when(is_selected && focused, move |d| d.bg(active_bg))
+            .child(Icon::new(icon).size(px(14.)).text_color(muted))
+            .child(row.name.clone())
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.focus_handle.focus(window, cx);
+                this.activate(ix, cx);
+            }))
     }
 }
+
+impl EventEmitter<ExplorerEvent> for ExplorerPanel {}
 
 impl BasePanel for ExplorerPanel {
     fn panel_name(&self) -> &'static str {
@@ -48,6 +239,10 @@ impl Panel for ExplorerPanel {
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         "Fichiers"
     }
+
+    fn inner_padding(&self, _: &App) -> bool {
+        false
+    }
 }
 
 impl EventEmitter<PanelEvent> for ExplorerPanel {}
@@ -59,27 +254,54 @@ impl Focusable for ExplorerPanel {
 }
 
 impl Render for ExplorerPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let muted = cx.theme().muted_foreground;
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.focus_handle.is_focused(window);
         div()
             .id("explorer")
             .track_focus(&self.focus_handle)
             .key_context("Explorer")
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| this.focus_handle.focus(window, cx)),
-            )
             .size_full()
-            .overflow_y_scroll()
             .py_1()
             .text_sm()
-            .children(self.entries.iter().map(|(name, is_dir)| {
-                let label = if *is_dir { format!("{name}/") } else { name.to_string() };
-                div()
-                    .px_3()
-                    .py(px(2.))
-                    .when(*is_dir, |d| d.text_color(muted))
-                    .child(label)
+            .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| {
+                this.select(this.selected.saturating_sub(1), cx)
             }))
+            .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.select(this.selected + 1, cx)))
+            .on_action(cx.listener(Self::expand))
+            .on_action(cx.listener(Self::collapse))
+            .on_action(cx.listener(|this, _: &Open, _, cx| this.activate(this.selected, cx)))
+            .child(
+                uniform_list(
+                    "explorer-rows",
+                    self.rows.len(),
+                    cx.processor(move |this, range: Range<usize>, _window, cx| {
+                        range.map(|ix| this.render_row(ix, focused, cx)).collect::<Vec<_>>()
+                    }),
+                )
+                .track_scroll(&self.scroll)
+                .size_full(),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::read_folder;
+
+    #[test]
+    fn folders_come_first_and_hidden_files_are_left_out() {
+        let dir = std::env::temp_dir().join(format!("horus-explorer-{}", std::process::id()));
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("Makefile"), "").unwrap();
+        fs::write(dir.join("a.c"), "").unwrap();
+        fs::write(dir.join(".hidden"), "").unwrap();
+        let names: Vec<String> = read_folder(&dir)
+            .into_iter()
+            .map(|(p, _)| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(names, ["src", "a.c", "Makefile"]);
     }
 }

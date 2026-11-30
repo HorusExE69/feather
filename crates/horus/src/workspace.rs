@@ -10,7 +10,12 @@ use gpui_kit::{
     *,
 };
 
-use crate::{editor_panel::EditorPanel, explorer::ExplorerPanel, perf, terminal::TerminalPanel};
+use crate::{
+    editor_panel::{self, EditorPanel},
+    explorer::{self, ExplorerEvent, ExplorerPanel},
+    perf,
+    terminal::TerminalPanel,
+};
 
 actions!(
     horus,
@@ -33,6 +38,9 @@ pub fn init(cx: &mut App) {
     let theme = Theme::global_mut(cx);
     theme.mono_font_family = "JetBrainsMono Nerd Font".into();
     theme.mono_font_size = px(13.);
+
+    explorer::init(cx);
+    editor_panel::init(cx);
 
     cx.bind_keys([
         KeyBinding::new("ctrl-`", ToggleTerminal, None),
@@ -71,13 +79,17 @@ const TYPED_KEYS: u32 = 60;
 
 pub struct Workspace {
     dock: Entity<DockArea>,
-    editor: Entity<EditorPanel>,
+    /// Every editor opened so far (some may have been closed in the dock).
+    editors: Vec<Entity<EditorPanel>>,
+    /// The editor that last had focus: where ctrl-1 goes back to.
+    active_editor: Option<Entity<EditorPanel>>,
     terminal: Entity<TerminalPanel>,
     explorer: Entity<ExplorerPanel>,
     /// Where the movable panels currently live.
     terminal_at: DockPlacement,
     explorer_at: DockPlacement,
     bench: Bench,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl Workspace {
@@ -111,18 +123,79 @@ impl Workspace {
             area.set_dock_size(DockPlacement::Bottom, px(240.), window, cx);
         });
 
-        let editor_focus = editor.read(cx).state.focus_handle(cx);
-        editor_focus.focus(window, cx);
+        let open_files = cx.subscribe_in(&explorer, window, |this, _, event: &ExplorerEvent, window, cx| {
+            match event {
+                ExplorerEvent::OpenFile(path) => this.open_file(path.clone(), window, cx),
+            }
+        });
 
-        Self {
+        let mut this = Self {
             dock,
-            editor,
+            editors: Vec::new(),
+            active_editor: None,
             terminal,
             explorer,
             terminal_at: DockPlacement::Bottom,
             explorer_at: DockPlacement::Left,
             bench: if bench { Bench::Warmup(30) } else { Bench::Off },
+            _subscriptions: vec![open_files],
+        };
+        this.track_editor(editor.clone(), window, cx);
+        editor.focus_handle(cx).focus(window, cx);
+        this
+    }
+
+    /// Remembers an editor, and which one had focus last.
+    fn track_editor(&mut self, editor: Entity<EditorPanel>, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = editor.focus_handle(cx);
+        let tracked = editor.clone();
+        let focus = cx.on_focus_in(&handle, window, move |this: &mut Self, _, cx| {
+            this.active_editor = Some(tracked.clone());
+            let path = tracked.read(cx).path().map(Path::to_path_buf);
+            if path.is_some() {
+                this.explorer.update(cx, |x, cx| x.set_active_file(path, cx));
+            }
+        });
+        self._subscriptions.push(focus);
+        self.active_editor = Some(editor.clone());
+        let path = editor.read(cx).path().map(Path::to_path_buf);
+        if path.is_some() {
+            self.explorer.update(cx, |x, cx| x.set_active_file(path, cx));
         }
+        self.editors.push(editor);
+    }
+
+    fn is_in_dock(&self, editor: &Entity<EditorPanel>, cx: &App) -> bool {
+        self.dock.read(cx).panel(PanelId::from(editor.entity_id())).is_some()
+    }
+
+    /// Opens a file in a tab of the center, or shows it if it is already open.
+    /// A blank untitled editor is replaced rather than kept beside it.
+    pub fn open_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let path = path.canonicalize().unwrap_or(path);
+        let existing = self.editors.iter().find(|e| {
+            e.read(cx).path() == Some(path.as_path()) && self.is_in_dock(e, cx)
+        });
+        if let Some(editor) = existing.cloned() {
+            self.reveal(editor, DockPlacement::Center, window, cx);
+            return;
+        }
+
+        let blank: Vec<_> = self
+            .editors
+            .iter()
+            .filter(|e| e.read(cx).is_blank(cx) && self.is_in_dock(e, cx))
+            .cloned()
+            .collect();
+        let editor = EditorPanel::new(Some(path), window, cx);
+        self.dock.update(cx, |d, cx| {
+            d.add_panel(editor.clone(), DockPlacement::Center, None, window, cx);
+            for old in blank {
+                d.remove_panel(old, window, cx);
+            }
+        });
+        self.track_editor(editor.clone(), window, cx);
+        self.reveal(editor, DockPlacement::Center, window, cx);
     }
 
     /// Moves the focused panel (terminal or file list) to another region.
@@ -157,10 +230,16 @@ impl Workspace {
         panel.focus_handle(cx).focus(window, cx);
     }
 
-    /// ctrl-1, like VSCode.
+    /// ctrl-1, like VSCode: back to the editor that last had focus.
     fn focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let editor = self.editor.clone();
-        self.reveal(editor, DockPlacement::Center, window, cx);
+        let editor = self
+            .active_editor
+            .clone()
+            .filter(|e| self.is_in_dock(e, cx))
+            .or_else(|| self.editors.iter().rev().find(|e| self.is_in_dock(e, cx)).cloned());
+        if let Some(editor) = editor {
+            self.reveal(editor, DockPlacement::Center, window, cx);
+        }
     }
 
     /// ctrl-`, like VSCode: focus the terminal (showing it if needed); when it
@@ -208,7 +287,8 @@ impl Workspace {
     /// Advances the benchmark by one frame: warm up, scroll the editor one
     /// step per frame, then type a key every other frame, then report.
     fn bench_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let state = self.editor.read(cx).state.clone();
+        let Some(editor) = self.editors.first() else { return };
+        let state = editor.read(cx).state.clone();
         self.bench = match self.bench {
             Bench::Off | Bench::Done => return,
             Bench::Warmup(0) => {
@@ -365,7 +445,7 @@ mod tests {
                 "terminal"
             } else if w.explorer.focus_handle(cx).contains_focused(window, cx) {
                 "explorer"
-            } else if w.editor.focus_handle(cx).contains_focused(window, cx) {
+            } else if w.editors.iter().any(|e| e.focus_handle(cx).contains_focused(window, cx)) {
                 "editor"
             } else {
                 "nothing"
@@ -427,5 +507,96 @@ mod tests {
         cx.run_until_parked();
         assert!(!region_is_open(&workspace, DockPlacement::Right, cx), "ctrl-` hides it on the right");
         assert_eq!(focused(&workspace, cx), "editor");
+    }
+
+    /// A throwaway project: src/main.c and a Makefile.
+    fn project(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("horus-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/main.c"), "int main(void)\n{\n}\n").unwrap();
+        std::fs::write(dir.join("Makefile"), "all:\n").unwrap();
+        dir
+    }
+
+    fn open_in(dir: std::path::PathBuf, cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            init(cx);
+        });
+        let (workspace, cx) =
+            cx.add_window_view(|window, cx| Workspace::new(Some(dir), false, window, cx));
+        cx.run_until_parked();
+        (workspace, cx)
+    }
+
+    fn open_editors(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+        cx.update(|_, cx| {
+            let w = workspace.read(cx);
+            w.editors
+                .iter()
+                .filter(|e| w.is_in_dock(e, cx))
+                .map(|e| {
+                    e.read(cx)
+                        .path()
+                        .and_then(|p| p.file_name())
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "untitled".into())
+                })
+                .collect()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn the_explorer_opens_files_from_the_keyboard(cx: &mut TestAppContext) {
+        let dir = project("explorer");
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        assert_eq!(open_editors(&workspace, cx), ["untitled"]);
+
+        cx.simulate_keystrokes("ctrl-shift-e");
+        // Rows: src/, Makefile. Expand src/, go down to main.c, open it.
+        cx.simulate_keystrokes("right down enter");
+        cx.run_until_parked();
+
+        assert_eq!(open_editors(&workspace, cx), ["main.c"], "main.c replaces the blank untitled tab");
+        assert_eq!(focused(&workspace, cx), "editor");
+
+        // Opening it again shows the same tab instead of a second one.
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| w.open_file(dir.join("src/main.c"), window, cx))
+        });
+        assert_eq!(open_editors(&workspace, cx), ["main.c"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn ctrl_s_saves_and_changes_save_on_their_own(cx: &mut TestAppContext) {
+        let dir = project("save");
+        let file = dir.join("Makefile");
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(file.clone(), window, cx)));
+        let editor = cx.update(|_, cx| workspace.read(cx).active_editor.clone().unwrap());
+
+        // ctrl-s writes the file and clears the dirty mark.
+        cx.update(|window, cx| {
+            let state = editor.read(cx).state.clone();
+            state.update(cx, |s, cx| s.insert("# ", window, cx));
+        });
+        assert!(cx.update(|_, cx| editor.read(cx).is_dirty()));
+        cx.simulate_keystrokes("ctrl-s");
+        cx.run_until_parked();
+        assert!(!cx.update(|_, cx| editor.read(cx).is_dirty()));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "# all:\n");
+
+        // Without ctrl-s, the change lands on disk a second later.
+        cx.update(|window, cx| {
+            let state = editor.read(cx).state.clone();
+            state.update(cx, |s, cx| s.insert("x", window, cx));
+        });
+        cx.executor().advance_clock(std::time::Duration::from_millis(1100));
+        cx.run_until_parked();
+        assert!(!cx.update(|_, cx| editor.read(cx).is_dirty()));
+        assert!(std::fs::read_to_string(&file).unwrap().starts_with("# x"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
