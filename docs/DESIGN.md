@@ -40,7 +40,8 @@ Le TOML porte les données, le Lua porte le comportement. Tous les fichiers sont
 - **Raccourcis par défaut :** ceux de VSCode, plus ceux qui déplacent les panneaux :
   - `ctrl-shift-flèche` (quand le terminal ou la liste de fichiers a le focus) : envoyer le panneau sur un bord (flèche du haut : au centre). Dans l'éditeur, la même combinaison sélectionne mot par mot. Pas `ctrl-alt-flèche` comme prévu au départ : GNOME s'en sert pour changer d'espace de travail. Et `ctrl-k` puis une flèche, essayé ensuite, était trop loin sous les doigts
   - `mod-k` puis `mod-flèche` : passer le focus au panneau voisin
-  - `mod-k z` : mode zen
+  - ``mod-` `` : aller dans le terminal, ou le masquer s'il a déjà le focus ; `mod-1` : revenir au code ; `mod-shift-e` : aller dans la liste des fichiers
+  - `mod-k z` : mode zen (accepte aussi `mod-k mod-z`, pour qui garde `mod` enfoncé)
 - **Priorité :** une extension Lua peut déclarer des raccourcis, mais `keymap.toml` a toujours le dernier mot.
 
 ## Langages (LSP)
@@ -121,7 +122,7 @@ Il n'y a pas de date. Chaque étape se termine par quelque chose de testable et 
 | 2 | Le cœur : explorateur, onglets, `mod-p`, palette, config rechargée à chaud, thèmes, reprise de session, `horus .` | utilisable sans autocomplétion |
 | 3 | LSP : installation automatique, autocomplétion, erreurs, survol, définition | on remplace VSCode |
 | 4 | Extensions Lua : API, rechargement à chaud, extensions 42, `--check`, `--dump-api` | écrire ses propres extensions |
-| 5 | Finitions : animations, transparence, Verdant, git, recherche, découpage, mode zen, icône | — |
+| 5 | Finitions : animations (dont le déplacement des panneaux), transparence, Verdant, git, recherche, découpage, mode zen, icône | — |
 | 6 | Distribution : versions automatiques, `install.sh`, installeur Windows, synchronisation, README et SKILL | installation en une commande |
 
 ## Développer sur un poste 42

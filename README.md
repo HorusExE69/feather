@@ -12,7 +12,9 @@ horus fichier.c      # ou un dossier, ou rien pour le dossier courant
 
 | Raccourci | Action |
 |---|---|
-| ``ctrl-` `` | afficher ou masquer le terminal |
+| ``ctrl-` `` | aller dans le terminal (il s'ouvre s'il était masqué) ; s'il a déjà le focus, le masquer et revenir au code |
+| `ctrl-1` | revenir au code |
+| `ctrl-shift-e` | aller dans la liste des fichiers ; rappuyer revient au code |
 | `ctrl-b` | afficher ou masquer la liste des fichiers |
 | `ctrl-shift-←` `→` `↓` | envoyer le panneau actif (terminal ou fichiers) à gauche, à droite, en bas |
 | `ctrl-shift-↑` | envoyer le panneau actif au centre, en onglet à côté de l'éditeur |

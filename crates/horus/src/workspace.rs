@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::{
     component::{
         Theme, ThemeMode,
-        dock::{BasePanel, DockArea, DockLayout, DockPlacement, DockSkin},
+        dock::{BasePanel, DockArea, DockLayout, DockPlacement, DockSkin, PanelId},
     },
     *,
 };
@@ -14,7 +14,17 @@ use crate::{editor_panel::EditorPanel, explorer::ExplorerPanel, perf, terminal::
 
 actions!(
     horus,
-    [ToggleTerminal, ToggleExplorer, Quit, MovePanelLeft, MovePanelRight, MovePanelDown, MovePanelCenter]
+    [
+        ToggleTerminal,
+        ToggleExplorer,
+        FocusEditor,
+        FocusExplorer,
+        Quit,
+        MovePanelLeft,
+        MovePanelRight,
+        MovePanelDown,
+        MovePanelCenter,
+    ]
 );
 
 pub fn init(cx: &mut App) {
@@ -27,6 +37,8 @@ pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-`", ToggleTerminal, None),
         KeyBinding::new("ctrl-b", ToggleExplorer, None),
+        KeyBinding::new("ctrl-1", FocusEditor, None),
+        KeyBinding::new("ctrl-shift-e", FocusExplorer, None),
         KeyBinding::new("ctrl-q", Quit, None),
     ]);
     // Send the focused panel to an edge with ctrl-shift-arrow. Scoped to the
@@ -62,6 +74,9 @@ pub struct Workspace {
     editor: Entity<EditorPanel>,
     terminal: Entity<TerminalPanel>,
     explorer: Entity<ExplorerPanel>,
+    /// Where the movable panels currently live.
+    terminal_at: DockPlacement,
+    explorer_at: DockPlacement,
     bench: Bench,
 }
 
@@ -104,6 +119,8 @@ impl Workspace {
             editor,
             terminal,
             explorer,
+            terminal_at: DockPlacement::Bottom,
+            explorer_at: DockPlacement::Left,
             bench: if bench { Bench::Warmup(30) } else { Bench::Off },
         }
     }
@@ -119,11 +136,72 @@ impl Workspace {
         if self.terminal.focus_handle(cx).contains_focused(window, cx) {
             let panel = self.terminal.clone();
             self.dock.update(cx, |d, cx| rehome(d, panel, to, size, window, cx));
+            self.terminal_at = to;
             self.terminal.focus_handle(cx).focus(window, cx);
         } else if self.explorer.focus_handle(cx).contains_focused(window, cx) {
             let panel = self.explorer.clone();
             self.dock.update(cx, |d, cx| rehome(d, panel, to, size, window, cx));
+            self.explorer_at = to;
             self.explorer.focus_handle(cx).focus(window, cx);
+        }
+    }
+
+    /// Shows a panel (opening its region, selecting its tab) and focuses it.
+    fn reveal<P: BasePanel>(&mut self, panel: Entity<P>, at: DockPlacement, window: &mut Window, cx: &mut Context<Self>) {
+        self.dock.update(cx, |d, cx| {
+            if at != DockPlacement::Center && !d.is_dock_open(at) {
+                d.toggle_dock(at, window, cx);
+            }
+            d.select_panel(PanelId::from(panel.entity_id()), window, cx);
+        });
+        panel.focus_handle(cx).focus(window, cx);
+    }
+
+    /// ctrl-1, like VSCode.
+    fn focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = self.editor.clone();
+        self.reveal(editor, DockPlacement::Center, window, cx);
+    }
+
+    /// ctrl-`, like VSCode: focus the terminal (showing it if needed); when it
+    /// already has focus, hide it and go back to the code.
+    fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self.terminal_at;
+        if self.terminal.focus_handle(cx).contains_focused(window, cx) {
+            if at != DockPlacement::Center {
+                self.dock.update(cx, |d, cx| {
+                    if d.is_dock_open(at) {
+                        d.toggle_dock(at, window, cx);
+                    }
+                });
+            }
+            self.focus_editor(window, cx);
+        } else {
+            let terminal = self.terminal.clone();
+            self.reveal(terminal, at, window, cx);
+        }
+    }
+
+    /// ctrl-shift-e: focus the file list, or go back to the code.
+    fn focus_explorer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.explorer.focus_handle(cx).contains_focused(window, cx) {
+            self.focus_editor(window, cx);
+        } else {
+            let explorer = self.explorer.clone();
+            self.reveal(explorer, self.explorer_at, window, cx);
+        }
+    }
+
+    /// ctrl-b: show or hide the file list wherever it lives.
+    fn toggle_explorer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self.explorer_at;
+        if at == DockPlacement::Center {
+            return self.focus_explorer(window, cx);
+        }
+        let had_focus = self.explorer.focus_handle(cx).contains_focused(window, cx);
+        self.dock.update(cx, |d, cx| d.toggle_dock(at, window, cx));
+        if had_focus {
+            self.focus_editor(window, cx);
         }
     }
 
@@ -176,10 +254,14 @@ impl Render for Workspace {
         div()
             .size_full()
             .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| {
-                this.dock.update(cx, |d, cx| d.toggle_dock(DockPlacement::Bottom, window, cx));
+                this.toggle_terminal(window, cx)
             }))
             .on_action(cx.listener(|this, _: &ToggleExplorer, window, cx| {
-                this.dock.update(cx, |d, cx| d.toggle_dock(DockPlacement::Left, window, cx));
+                this.toggle_explorer(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FocusEditor, window, cx| this.focus_editor(window, cx)))
+            .on_action(cx.listener(|this, _: &FocusExplorer, window, cx| {
+                this.focus_explorer(window, cx)
             }))
             .on_action(cx.listener(|this, _: &MovePanelLeft, window, cx| {
                 this.move_focused_panel(DockPlacement::Left, window, cx)
@@ -274,5 +356,76 @@ mod tests {
         cx.run_until_parked();
         assert!(region_is_empty(&workspace, DockPlacement::Right, cx));
         assert!(!region_is_empty(&workspace, DockPlacement::Bottom, cx));
+    }
+
+    fn focused(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> &'static str {
+        cx.update(|window, cx| {
+            let w = workspace.read(cx);
+            if w.terminal.focus_handle(cx).contains_focused(window, cx) {
+                "terminal"
+            } else if w.explorer.focus_handle(cx).contains_focused(window, cx) {
+                "explorer"
+            } else if w.editor.focus_handle(cx).contains_focused(window, cx) {
+                "editor"
+            } else {
+                "nothing"
+            }
+        })
+    }
+
+    fn region_is_open(workspace: &Entity<Workspace>, placement: DockPlacement, cx: &mut VisualTestContext) -> bool {
+        cx.update(|_, cx| workspace.read(cx).dock.read(cx).is_dock_open(placement))
+    }
+
+    #[gpui_kit::test]
+    fn backtick_focuses_the_terminal_then_hides_it(cx: &mut TestAppContext) {
+        let (workspace, cx) = open(cx);
+        assert_eq!(focused(&workspace, cx), "editor");
+
+        cx.simulate_keystrokes("ctrl-`");
+        cx.run_until_parked();
+        assert_eq!(focused(&workspace, cx), "terminal");
+        assert!(region_is_open(&workspace, DockPlacement::Bottom, cx));
+
+        cx.simulate_keystrokes("ctrl-`");
+        cx.run_until_parked();
+        assert_eq!(focused(&workspace, cx), "editor");
+        assert!(!region_is_open(&workspace, DockPlacement::Bottom, cx));
+
+        cx.simulate_keystrokes("ctrl-`");
+        cx.run_until_parked();
+        assert_eq!(focused(&workspace, cx), "terminal", "a hidden terminal comes back focused");
+        assert!(region_is_open(&workspace, DockPlacement::Bottom, cx));
+    }
+
+    #[gpui_kit::test]
+    fn ctrl_1_and_ctrl_shift_e_move_the_focus(cx: &mut TestAppContext) {
+        let (workspace, cx) = open(cx);
+        cx.simulate_keystrokes("ctrl-shift-e");
+        cx.run_until_parked();
+        assert_eq!(focused(&workspace, cx), "explorer");
+
+        cx.simulate_keystrokes("ctrl-1");
+        cx.run_until_parked();
+        assert_eq!(focused(&workspace, cx), "editor");
+
+        cx.simulate_keystrokes("ctrl-`");
+        cx.simulate_keystrokes("ctrl-1");
+        cx.run_until_parked();
+        assert_eq!(focused(&workspace, cx), "editor");
+    }
+
+    #[gpui_kit::test]
+    fn the_terminal_shortcut_follows_a_moved_terminal(cx: &mut TestAppContext) {
+        let (workspace, cx) = open(cx);
+        cx.simulate_keystrokes("ctrl-`");
+        cx.simulate_keystrokes("ctrl-shift-right");
+        cx.run_until_parked();
+        assert!(region_is_open(&workspace, DockPlacement::Right, cx));
+
+        cx.simulate_keystrokes("ctrl-`");
+        cx.run_until_parked();
+        assert!(!region_is_open(&workspace, DockPlacement::Right, cx), "ctrl-` hides it on the right");
+        assert_eq!(focused(&workspace, cx), "editor");
     }
 }
