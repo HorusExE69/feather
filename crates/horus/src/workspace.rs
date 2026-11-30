@@ -4,8 +4,11 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::{
     component::{
-        Theme, ThemeMode,
-        dock::{BasePanel, DockArea, DockLayout, DockPlacement, DockSkin, Panel, PanelId, panel_handle},
+        ActiveTheme as _, Icon, Theme, ThemeMode, TitleBar,
+        dock::{
+            BasePanel, DockArea, DockLayout, DockPlacement, DockSkin, Panel, PanelId, PanelStyle,
+            panel_handle,
+        },
     },
     *,
 };
@@ -91,6 +94,9 @@ pub struct Workspace {
     /// Where the movable panels currently live.
     terminal_at: DockPlacement,
     explorer_at: DockPlacement,
+    project_dir: PathBuf,
+    project_name: SharedString,
+    git_branch: Option<SharedString>,
     bench: Bench,
     _subscriptions: Vec<Subscription>,
 }
@@ -111,9 +117,15 @@ impl Workspace {
             None => (None, cwd),
         };
 
+        let project_name: SharedString = dir
+            .canonicalize()
+            .ok()
+            .and_then(|d| d.file_name().map(|n| n.to_string_lossy().to_string()))
+            .unwrap_or_default()
+            .into();
         let editor = EditorPanel::new(file, window, cx);
         let terminal = TerminalPanel::new(dir.clone(), window, cx);
-        let explorer = ExplorerPanel::new(dir, cx);
+        let explorer = ExplorerPanel::new(dir.clone(), cx);
 
         let mut skin = None;
         let dock = cx.new(|cx| {
@@ -125,6 +137,9 @@ impl Workspace {
         if let Some(skin) = skin {
             // A close (x) button on every closable tab, like VSCode.
             skin.set_close_button_visible(true, cx);
+            // Thin tabs everywhere, even for a panel alone in its region,
+            // instead of the large single-panel header.
+            skin.set_panel_style(PanelStyle::TabBar, cx);
             // No leftover strip when the terminal is hidden: ctrl-` brings it back.
             skin.set_collapsed_tab_bar_visible(false, cx);
         }
@@ -155,18 +170,80 @@ impl Workspace {
             explorer,
             terminal_at: DockPlacement::Bottom,
             explorer_at: DockPlacement::Left,
+            git_branch: git_branch(&dir),
+            project_dir: dir,
+            project_name,
             bench: if bench { Bench::Warmup(30) } else { Bench::Off },
             _subscriptions: vec![open_files],
         };
         this.track_editor(editor.clone(), window, cx);
         editor.focus_handle(cx).focus(window, cx);
+        this.watch_git_branch(cx);
         this
+    }
+
+    /// Re-reads the git branch every few seconds (a checkout in the terminal
+    /// changes it). Reading .git/HEAD is a tiny file read.
+    fn watch_git_branch(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_secs(3)).await;
+                let alive = this.update(cx, |this: &mut Self, cx| {
+                    let branch = git_branch(&this.project_dir);
+                    if branch != this.git_branch {
+                        this.git_branch = branch;
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn render_status_bar(&self, cx: &App) -> Div {
+        let theme = cx.theme();
+        let (muted, border) = (theme.muted_foreground, theme.border);
+        let editor = self.active_editor.as_ref().filter(|e| self.is_in_dock(e, cx));
+        let (language, position) = match editor {
+            Some(e) => {
+                let e = e.read(cx);
+                let (line, col) = e.cursor(cx);
+                (Some(e.language_label()), Some(format!("Ln {line}, Col {col}")))
+            }
+            None => (None, None),
+        };
+        div()
+            .h(px(22.))
+            .px_3()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_between()
+            .text_xs()
+            .text_color(muted)
+            .border_t_1()
+            .border_color(border)
+            .child(div().flex().items_center().gap_1().children(self.git_branch.clone().map(|b| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(Icon::empty().path("icons/git-branch.svg").size(px(12.)).text_color(muted))
+                    .child(b)
+            })))
+            .child(div().flex().items_center().gap_4().children(language).children(position))
     }
 
     /// Remembers an editor, and which one had focus last.
     fn track_editor(&mut self, editor: Entity<EditorPanel>, window: &mut Window, cx: &mut Context<Self>) {
         let handle = editor.focus_handle(cx);
         let tracked = editor.clone();
+        // The status bar follows the cursor of the active editor.
+        let state = editor.read(cx).state.clone();
+        self._subscriptions.push(cx.observe(&state, |_, _, cx| cx.notify()));
         let focus = cx.on_focus_in(&handle, window, move |this: &mut Self, _, cx| {
             this.active_editor = Some(tracked.clone());
             let path = tracked.read(cx).path().map(Path::to_path_buf);
@@ -362,8 +439,14 @@ impl Render for Workspace {
             window.request_animation_frame();
         }
 
+        let muted = cx.theme().muted_foreground;
+        let title = TitleBar::new().child(div().text_xs().text_color(muted).child(self.project_name.clone()));
+        let status_bar = self.render_status_bar(cx);
+
         div()
             .size_full()
+            .flex()
+            .flex_col()
             .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| {
                 this.toggle_terminal(window, cx)
             }))
@@ -387,10 +470,34 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &MovePanelCenter, window, cx| {
                 this.move_focused_panel(DockPlacement::Center, window, cx)
             }))
-            .child(self.dock.clone())
+            .child(title)
+            .child(div().flex_1().min_h_0().child(self.dock.clone()))
+            .child(status_bar)
             // Painted last: marks the end of each frame for the measurements.
             .child(canvas(|_, _, _| {}, |_, _, _, _| perf::frame_painted()).absolute().size_0())
     }
+}
+
+/// The current git branch of the project (or the short commit when
+/// detached), found by walking up to the .git folder.
+fn git_branch(dir: &Path) -> Option<SharedString> {
+    let dir = dir.canonicalize().ok()?;
+    let git = dir.ancestors().map(|d| d.join(".git")).find(|g| g.exists())?;
+    // In a worktree or submodule, .git is a file pointing to the real folder.
+    let git = if git.is_file() {
+        let pointer = std::fs::read_to_string(&git).ok()?;
+        let target = pointer.strip_prefix("gitdir:")?.trim();
+        git.parent()?.join(target)
+    } else {
+        git
+    };
+    let head = std::fs::read_to_string(git.join("HEAD")).ok()?;
+    let head = head.trim();
+    let name = match head.strip_prefix("ref: refs/heads/") {
+        Some(branch) => branch.to_string(),
+        None => head.chars().take(7).collect(),
+    };
+    Some(name.into())
 }
 
 /// Takes a panel out of its region and adds it to another one, opening that

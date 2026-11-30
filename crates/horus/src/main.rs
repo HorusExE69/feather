@@ -3,6 +3,7 @@
 //! Step 1 prototype: an editor, a terminal and a file list in movable panels,
 //! plus `--bench` to measure the performance targets of docs/DESIGN.md.
 
+mod assets;
 mod editor_panel;
 mod explorer;
 mod perf;
@@ -30,8 +31,8 @@ fn main() {
         }
     }
 
-    // Without the asset source every icon (dock arrows, menus) is invisible.
-    gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
+    // Without an asset source every icon (dock arrows, menus) is invisible.
+    gpui_kit::application().with_assets(assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
         workspace::init(cx);
         cx.on_window_closed(|cx, _| {
@@ -42,13 +43,17 @@ fn main() {
         .detach();
 
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions { title: Some("Horus".into()), ..Default::default() }),
-            // Lets the desktop match the window with horus.desktop and its icon.
-            app_id: Some("horus".into()),
-            ..Default::default()
-        };
+        // Horus draws its own thin title bar (window buttons included) in place
+        // of the system one.
+        let mut options = gpui_kit::component::TitleBar::window_options();
+        options.window_bounds = Some(WindowBounds::Windowed(bounds));
+        if let Some(titlebar) = options.titlebar.as_mut() {
+            titlebar.title = Some("Horus".into());
+        }
+        // Lets the desktop match the window with horus.desktop and its icon.
+        options.app_id = Some("horus".into());
+        // Without this, the desktop keeps drawing its own title bar above ours.
+        options.window_decorations = Some(WindowDecorations::Client);
         gpui_kit::open_window(options, cx, move |window, cx| {
             cx.new(|cx| workspace::Workspace::new(path, bench, window, cx))
         })

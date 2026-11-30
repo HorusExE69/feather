@@ -86,7 +86,9 @@ Chaque serveur installable est décrit par une recette `github`, `npm` ou `pip`.
 - commande `horus .` / `horus fichier:ligne`
 - extensions 42 fournies : norminette, header 42, compteur de lignes par fonction
 
-**Plus tard :** Copilot (désactivé par défaut), mode Vim, multi-curseur (si l'éditeur de gpui-kit ne le gère pas déjà), références et renommage, formatage.
+**Raccourcis d'édition à la VSCode (étape 2, à écrire : l'éditeur de gpui-kit ne les fournit pas) :** `mod-/` commenter ou décommenter (`//` en C, C++ et Rust, `#` en Python, shell, Makefile et TOML), `alt-↑` `alt-↓` déplacer la ligne, `shift-alt-↑` `shift-alt-↓` dupliquer la ligne, `mod-shift-k` supprimer la ligne, `mod-d` sélectionner l'occurrence suivante, `mod-l` sélectionner la ligne, `mod-g` aller à la ligne. Le multi-curseur existe déjà dans l'éditeur de gpui-kit (ajouter un curseur au-dessus ou en dessous) : il ne manque que les raccourcis.
+
+**Plus tard :** Copilot (désactivé par défaut), mode Vim, références et renommage, formatage.
 
 **Pas prévu :** débogueur pas à pas, interface git complète, minimap, fil d'Ariane, éditeur de réglages graphique, boutique d'extensions, aperçu Markdown.
 
@@ -161,6 +163,10 @@ Mesures prises sur un poste 42 Lyon (4 cœurs, Radeon RX 470, écran 4K à 60 Hz
 - La doc de l'éditeur de gpui-kit annonce un confort jusqu'à environ 50 000 lignes. Si les fichiers géants deviennent un vrai besoin, il faudra réduire le travail de coloration au-delà d'une certaine taille.
 
 **Pas encore mesuré :** la recherche dans le projet, qui n'existe pas encore (étape 2).
+
+### Étape 2 (explorateur, onglets, habillage), 30 novembre 2026
+
+Mêmes conditions, fichier de 300 lignes, médiane de 5 lancements : lancement **258-266 ms** ✅, mémoire **126 Mo** ✅, frappe médiane **6 ms** ✅, frappe 99e centile **10,5 ms** (objectif 10 ms, contre 8,7 ms à l'étape 1). Un test A/B (retirer tour à tour la barre d'état, la barre de titre, le séparateur de marge, les décorations de fenêtre) ne désigne aucun coupable : chaque variante reste entre 10,2 et 10,9 ms. Ces mesures ont été prises pendant que la session de l'utilisateur tournait (autres fenêtres, dont une autre instance de Horus). À remesurer sur une machine au repos à l'étape 3 avant de chercher plus loin.
 
 **Retours après le premier essai :**
 - Les icônes (flèches de repli, menus) étaient invisibles : il fallait enregistrer la source d'icônes de gpui-kit au démarrage.

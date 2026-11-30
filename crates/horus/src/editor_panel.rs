@@ -11,8 +11,9 @@ use std::{
 
 use gpui_kit::{
     component::{
+        ActiveTheme as _,
         dock::{BasePanel, Panel, PanelEvent},
-        input::{Editor, EditorState, InputEvent, TabSize},
+        input::{Editor, EditorState, GutterStyle, InputEvent, TabSize},
     },
     *,
 };
@@ -26,11 +27,14 @@ pub fn init(cx: &mut App) {
 }
 
 const AUTOSAVE_DELAY: Duration = Duration::from_millis(1000);
+/// Space between the line numbers and the code; the separator sits in it.
+const GUTTER_GAP: Pixels = px(12.);
 
 pub struct EditorPanel {
     pub state: Entity<EditorState>,
     path: Option<PathBuf>,
     name: SharedString,
+    language: &'static str,
     dirty: bool,
     autosave: Option<Task<()>>,
     _changes: Subscription,
@@ -86,7 +90,15 @@ impl EditorPanel {
                     this.changed(cx);
                 }
             });
-            Self { state, path, name: name.into(), dirty: false, autosave: None, _changes: changes }
+            Self {
+                state,
+                path,
+                name: name.into(),
+                language,
+                dirty: false,
+                autosave: None,
+                _changes: changes,
+            }
         })
     }
 
@@ -101,6 +113,27 @@ impl EditorPanel {
     /// True for an untitled editor nobody typed in: opening a file replaces it.
     pub fn is_blank(&self, cx: &App) -> bool {
         self.path.is_none() && self.state.read(cx).value().is_empty()
+    }
+
+    /// The language as shown in the status bar.
+    pub fn language_label(&self) -> &'static str {
+        match self.language {
+            "c" => "C",
+            "cpp" => "C++",
+            "python" => "Python",
+            "rust" => "Rust",
+            "bash" => "Shell",
+            "make" => "Makefile",
+            "markdown" => "Markdown",
+            "toml" => "TOML",
+            _ => "Texte",
+        }
+    }
+
+    /// Cursor line and column, from 1.
+    pub fn cursor(&self, cx: &App) -> (usize, usize) {
+        let position = self.state.read(cx).cursor_position();
+        (position.line as usize + 1, position.character as usize + 1)
     }
 
     fn changed(&mut self, cx: &mut Context<Self>) {
@@ -169,12 +202,29 @@ impl Focusable for EditorPanel {
 }
 
 impl Render for EditorPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The separator between the line numbers and the code: a 1 px line
+        // drawn over the editor, in the middle of the gap before the text.
+        // The editor only knows where its text starts after a first layout.
+        let separator_x = self.state.read(cx).text_origin_offset().map(|x| x - GUTTER_GAP / 2.);
+        if separator_x.is_none() {
+            window.request_animation_frame();
+        }
+        let border = cx.theme().border;
         div()
+            .relative()
             .size_full()
             .key_context("EditorPanel")
             .on_action(cx.listener(|this, _: &Save, _, cx| this.save(cx)))
-            .child(Editor::new(&self.state).bordered(false).h(relative(1.)))
+            .child(
+                Editor::new(&self.state)
+                    .bordered(false)
+                    .h(relative(1.))
+                    .gutter_style(GutterStyle::default().with_gap(GUTTER_GAP)),
+            )
+            .children(separator_x.map(|x| {
+                div().absolute().top_0().bottom_0().left(x).w(px(1.)).bg(border)
+            }))
     }
 }
 
