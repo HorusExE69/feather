@@ -57,6 +57,11 @@ jobs:
       - name: Build
         run: cargo build --release --locked --target ${{ matrix.target }}
 
+      # Headless UI tests (simulated keyboard and focus). Linux only for now.
+      - name: Test
+        if: runner.os == 'Linux'
+        run: cargo test --locked
+
       - name: Smoke test
         if: matrix.smoke
         shell: bash

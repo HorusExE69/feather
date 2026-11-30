@@ -28,14 +28,18 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-`", ToggleTerminal, None),
         KeyBinding::new("ctrl-b", ToggleExplorer, None),
         KeyBinding::new("ctrl-q", Quit, None),
-        // Send the focused panel to an edge. Not ctrl-alt-arrows: GNOME uses
-        // them to switch workspaces. Bindings run before the terminal sees a
-        // key, so a pending ctrl-k never reaches the shell.
-        KeyBinding::new("ctrl-k left", MovePanelLeft, None),
-        KeyBinding::new("ctrl-k right", MovePanelRight, None),
-        KeyBinding::new("ctrl-k down", MovePanelDown, None),
-        KeyBinding::new("ctrl-k up", MovePanelCenter, None),
     ]);
+    // Send the focused panel to an edge with ctrl-shift-arrow. Scoped to the
+    // movable panels, so the editor keeps ctrl-shift-arrow for selecting
+    // words. Not ctrl-alt-arrows: GNOME uses them to switch workspaces.
+    for context in ["Terminal", "Explorer"] {
+        cx.bind_keys([
+            KeyBinding::new("ctrl-shift-left", MovePanelLeft, Some(context)),
+            KeyBinding::new("ctrl-shift-right", MovePanelRight, Some(context)),
+            KeyBinding::new("ctrl-shift-down", MovePanelDown, Some(context)),
+            KeyBinding::new("ctrl-shift-up", MovePanelCenter, Some(context)),
+        ]);
+    }
     cx.on_action(|_: &Quit, cx| cx.quit());
 }
 
@@ -215,5 +219,60 @@ fn rehome<P: BasePanel>(
         if dock.has_dock(side) && dock.is_dock_open(side) && dock.is_empty(side, cx) {
             dock.toggle_dock(side, window, cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // No glob import here: with test-support, `gpui_kit::*` also exports
+    // GPUI's `test` macro, which would shadow Rust's own #[test].
+    use gpui_kit::{
+        Entity, Focusable as _, TestAppContext, VisualTestContext, component::dock::DockPlacement,
+    };
+
+    use super::{Workspace, init};
+
+    fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            init(cx);
+        });
+        let (workspace, cx) =
+            cx.add_window_view(|window, cx| Workspace::new(None, false, window, cx));
+        cx.run_until_parked();
+        (workspace, cx)
+    }
+
+    fn region_is_empty(workspace: &Entity<Workspace>, placement: DockPlacement, cx: &mut VisualTestContext) -> bool {
+        cx.update(|_, cx| {
+            let dock = workspace.read(cx).dock.clone();
+            dock.read(cx).is_empty(placement, cx)
+        })
+    }
+
+    #[gpui_kit::test]
+    fn ctrl_shift_arrow_moves_the_focused_terminal(cx: &mut TestAppContext) {
+        let (workspace, cx) = open(cx);
+        assert!(!region_is_empty(&workspace, DockPlacement::Bottom, cx));
+        assert!(region_is_empty(&workspace, DockPlacement::Right, cx));
+
+        cx.update(|window, cx| {
+            let terminal = workspace.read(cx).terminal.clone();
+            terminal.focus_handle(cx).focus(window, cx);
+        });
+        cx.simulate_keystrokes("ctrl-shift-right");
+        cx.run_until_parked();
+
+        assert!(!region_is_empty(&workspace, DockPlacement::Right, cx), "the terminal should be on the right");
+        assert!(region_is_empty(&workspace, DockPlacement::Bottom, cx), "the bottom region should be empty");
+    }
+
+    #[gpui_kit::test]
+    fn ctrl_shift_arrow_in_the_editor_moves_nothing(cx: &mut TestAppContext) {
+        let (workspace, cx) = open(cx);
+        cx.simulate_keystrokes("ctrl-shift-right");
+        cx.run_until_parked();
+        assert!(region_is_empty(&workspace, DockPlacement::Right, cx));
+        assert!(!region_is_empty(&workspace, DockPlacement::Bottom, cx));
     }
 }

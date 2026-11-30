@@ -64,6 +64,7 @@ impl Render for ExplorerPanel {
         div()
             .id("explorer")
             .track_focus(&self.focus_handle)
+            .key_context("Explorer")
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.focus_handle.focus(window, cx)),

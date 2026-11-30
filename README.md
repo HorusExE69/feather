@@ -14,12 +14,12 @@ horus fichier.c      # ou un dossier, ou rien pour le dossier courant
 |---|---|
 | ``ctrl-` `` | afficher ou masquer le terminal |
 | `ctrl-b` | afficher ou masquer la liste des fichiers |
-| `ctrl-k` puis `←` `→` `↓` | envoyer le panneau actif (terminal ou fichiers) à gauche, à droite, en bas |
-| `ctrl-k` puis `↑` | envoyer le panneau actif au centre, en onglet à côté de l'éditeur |
+| `ctrl-shift-←` `→` `↓` | envoyer le panneau actif (terminal ou fichiers) à gauche, à droite, en bas |
+| `ctrl-shift-↑` | envoyer le panneau actif au centre, en onglet à côté de l'éditeur |
 | `ctrl-shift-v` | coller dans le terminal |
 | `ctrl-q` | quitter |
 
-Clique dans le terminal ou la liste de fichiers pour lui donner le focus, puis utilise `ctrl-k` et une flèche. Le glisser à la souris marche quand deux panneaux partagent la même zone : gpui-kit refuse de vider une zone en glissant son dernier panneau.
+Clique dans le terminal ou la liste de fichiers pour lui donner le focus, puis utilise `ctrl-shift` et une flèche. Dans l'éditeur, `ctrl-shift-flèche` garde son rôle habituel : sélectionner mot par mot. Le glisser à la souris marche quand deux panneaux partagent la même zone : gpui-kit refuse de vider une zone en glissant son dernier panneau.
 
 ## Mesurer les performances
 
