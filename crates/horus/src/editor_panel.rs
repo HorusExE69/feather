@@ -29,11 +29,8 @@ pub fn init(cx: &mut App) {
 }
 
 const AUTOSAVE_DELAY: Duration = Duration::from_millis(1000);
-/// Space after the line numbers; the separator sits in its middle.
-const GUTTER_GAP: Pixels = px(12.);
-/// Width of the editor's fold-arrow column (FOLD_ICON_HITBOX_WIDTH in
-/// gpui-base), between the gap and the code.
-const FOLD_COLUMN: Pixels = px(18.);
+/// Space between the fold arrows and the code; the separator starts it.
+const GUTTER_GAP: Pixels = px(8.);
 
 pub struct EditorPanel {
     pub state: Entity<EditorState>,
@@ -212,15 +209,15 @@ impl Focusable for EditorPanel {
 
 impl Render for EditorPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The separator: a 1 px line drawn over the editor, in the middle of
-        // the gap right after the line numbers. From this panel's left edge:
-        // [inset][numbers][gap][fold arrows][code], where the inset is how far
+        // The separator: a 1 px line drawn over the editor, right after the
+        // fold arrows. From this panel's left edge the gutter is
+        // [inset][numbers][fold arrows][gap][code], where the inset is how far
         // the editor's text area sits from the panel. All of it is only known
         // after a first layout.
         let state = self.state.read(cx);
         let separator_x = match (state.text_origin_offset(), state.text_bounds(), self.left_edge.get()) {
             (Some(code_offset), Some(text), Some(left)) => {
-                Some(text.origin.x - left + code_offset - FOLD_COLUMN - GUTTER_GAP / 2.)
+                Some(text.origin.x - left + code_offset - GUTTER_GAP)
             }
             _ => None,
         };
