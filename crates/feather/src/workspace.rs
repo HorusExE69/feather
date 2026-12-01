@@ -15,8 +15,8 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Icon, TitleBar,
         dock::{
-            BasePanel, DockArea, DockLayout, DockPlacement, DockSkin, InsertTarget, NodeId, PaneRef, Panel,
-            PanelId, PanelStyle, panel_handle,
+            BasePanel, DockArea, DockLayout, DockPlacement, DockSkin, InsertTarget, NodeId, PaneNode, PaneRef,
+            Panel, PanelId, PanelStyle, panel_handle,
         },
     },
     prelude::FluentBuilder as _,
@@ -28,7 +28,7 @@ use crate::{
     editor_panel::{self, EditorPanel},
     explorer::{self, ExplorerEvent, ExplorerPanel, ICON_FONT, file_icon},
     palette::{Palette, PaletteCommand, PaletteEvent},
-    perf,
+    perf, session,
     settings_page::SettingsPanel,
     skin::FeatherSkin,
     terminal::TerminalPanel,
@@ -69,6 +69,44 @@ actions!(
         OpenPreset,
     ]
 );
+
+/// Where a new editor goes: into a code area, or into a new one beside it.
+#[derive(Clone, Copy)]
+enum Place {
+    Group(NodeId),
+    Beside(NodeId, Placement),
+}
+
+/// The file to open (if the path is one) and the project folder: the path
+/// itself, a file's folder, or the current folder.
+pub fn project_of(path: Option<PathBuf>) -> (Option<PathBuf>, PathBuf) {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    match path {
+        Some(p) if p.is_dir() => (None, p),
+        Some(p) => {
+            let dir = p.parent().filter(|d| !d.as_os_str().is_empty()).map(Path::to_path_buf).unwrap_or(cwd);
+            (Some(p), dir)
+        }
+        None => (None, cwd),
+    }
+}
+
+fn window_state(window: &Window) -> session::WindowState {
+    let (bounds, maximized) = match window.window_bounds() {
+        WindowBounds::Windowed(b) => (b, false),
+        WindowBounds::Maximized(b) | WindowBounds::Fullscreen(b) => (b, true),
+    };
+    // On Linux, the bounds include the shadow Feather draws around its
+    // window; saved with it, the window would grow by it at each launch.
+    let inset = window.client_inset().map(f32::from).unwrap_or(0.);
+    session::WindowState {
+        x: f32::from(bounds.origin.x) + inset,
+        y: f32::from(bounds.origin.y) + inset,
+        width: f32::from(bounds.size.width) - 2. * inset,
+        height: f32::from(bounds.size.height) - 2. * inset,
+        maximized,
+    }
+}
 
 /// What the palette can ask for.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -172,6 +210,13 @@ pub struct Workspace {
     terminal_at: DockPlacement,
     explorer_at: DockPlacement,
     project_dir: PathBuf,
+    /// The canonical project folder whose session this window saves.
+    session_key: Option<PathBuf>,
+    /// The window's place, kept for saving when there is no window at hand
+    /// (on quit).
+    window_state: Option<session::WindowState>,
+    /// The session text last written, to write only changes.
+    last_session: String,
     project_name: SharedString,
     git_branch: Option<SharedString>,
     /// The open palette, and where the focus goes back when it closes.
@@ -198,19 +243,10 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn new(path: Option<PathBuf>, bench: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let cwd = std::env::current_dir().unwrap_or_default();
-        let (file, dir) = match path {
-            Some(p) if p.is_dir() => (None, p),
-            Some(p) => {
-                let dir = p
-                    .parent()
-                    .filter(|d| !d.as_os_str().is_empty())
-                    .map(Path::to_path_buf)
-                    .unwrap_or(cwd);
-                (Some(p), dir)
-            }
-            None => (None, cwd),
-        };
+        let (file, dir) = project_of(path);
+        // A folder's session is saved (and restored by main); a single file
+        // opened alone has none, so it never overwrites its folder's.
+        let session_key = (file.is_none() && !bench && !cfg!(test)).then(|| dir.canonicalize().ok()).flatten();
 
         let project_name: SharedString = dir
             .canonicalize()
@@ -277,6 +313,9 @@ impl Workspace {
             notice: None,
             project_dir: dir,
             project_name,
+            session_key,
+            window_state: None,
+            last_session: String::new(),
             bench: if bench { Bench::Warmup(30) } else { Bench::Off },
             _subscriptions: vec![open_files],
         };
@@ -293,7 +332,225 @@ impl Workspace {
         // Everything that depends on the settings, now that there is a window
         // ("system" theme, tab mode...): later changes come through the observer.
         this.apply_settings(window, cx);
+        this.keep_session(window, cx);
         this
+    }
+
+    /// Saves the session every 2 seconds when it changed, when the window
+    /// closes and when Feather quits.
+    fn keep_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session_key.is_none() {
+            return;
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+                let alive = this.update_in(cx, |this: &mut Self, window, cx| {
+                    this.window_state = Some(window_state(window));
+                    this.save_session(cx);
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let this = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            this.update(cx, |this, cx| {
+                this.window_state = Some(window_state(window));
+                this.save_session(cx);
+            })
+            .ok();
+            true
+        });
+        let quit = cx.on_app_quit(|this, cx| {
+            this.save_session(cx);
+            async {}
+        });
+        self._subscriptions.push(quit);
+    }
+
+    fn save_session(&mut self, cx: &App) {
+        let Some(session) = self.session(cx) else { return };
+        if let Err(e) = session::save(&session, &mut self.last_session) {
+            eprintln!("feather: could not save the session: {e}");
+        }
+    }
+
+    /// What is open and where, for this window's folder.
+    pub fn session(&self, cx: &App) -> Option<session::Session> {
+        let project = self.session_key.clone()?;
+        let dock = self.dock.read(cx);
+        let file_of = |id: &PanelId| {
+            let editor = self.editors.iter().find(|e| PanelId::from(e.entity_id()) == *id)?;
+            let e = editor.read(cx);
+            Some(session::OpenFile { path: e.path()?.to_path_buf(), line: e.cursor(cx).0 })
+        };
+        fn area(node: &PaneNode, file_of: &dyn Fn(&PanelId) -> Option<session::OpenFile>) -> Option<session::Area> {
+            match node.kind() {
+                PaneRef::Tabs { panels, active_ix } => {
+                    let files: Vec<session::OpenFile> = panels.iter().filter_map(file_of).collect();
+                    let shown = panels.get(active_ix).and_then(file_of).map(|f| f.path);
+                    let active = shown.and_then(|s| files.iter().position(|f| f.path == s)).unwrap_or(0);
+                    (!files.is_empty()).then_some(session::Area::Tabs { files, active })
+                }
+                PaneRef::Split { axis, children, sizes } => {
+                    let kept: Vec<session::Area> = children.iter().filter_map(|c| area(c, file_of)).collect();
+                    // Sizes only when they all line up with what is kept.
+                    let sizes: Vec<f32> = if kept.len() == children.len() && sizes.iter().all(Option::is_some) {
+                        sizes.iter().flatten().map(|s| f32::from(*s)).collect()
+                    } else {
+                        Vec::new()
+                    };
+                    let mut kept = kept;
+                    match kept.len() {
+                        0 => None,
+                        1 => kept.pop(),
+                        _ => Some(session::Area::Split { vertical: axis == Axis::Vertical, children: kept, sizes }),
+                    }
+                }
+            }
+        }
+        let code = dock.layout(DockPlacement::Center).and_then(|tree| area(tree.root(), &file_of));
+        let place = |at: DockPlacement| session::PanelPlace {
+            at,
+            open: at == DockPlacement::Center || dock.is_dock_open(at),
+            size: (at != DockPlacement::Center).then(|| dock.dock_size(at).map(f32::from)).flatten(),
+        };
+        let active = self
+            .active_editor
+            .as_ref()
+            .filter(|e| self.is_in_dock(e, cx))
+            .and_then(|e| e.read(cx).path().map(Path::to_path_buf));
+        Some(session::Session {
+            project,
+            window: self.window_state,
+            code,
+            active,
+            terminal: Some(place(self.terminal_at)),
+            explorer: Some(place(self.explorer_at)),
+        })
+    }
+
+    /// Puts back a saved session: the panels where they were, the code
+    /// areas and their files (those still there), cursors, the focused file.
+    pub fn restore(&mut self, saved: session::Session, window: &mut Window, cx: &mut Context<Self>) {
+        // The terminal and the file list, in their regions (not the center:
+        // they go back to their default region from there).
+        let mut open = Vec::new();
+        for (is_terminal, place) in [(true, &saved.terminal), (false, &saved.explorer)] {
+            let Some(place) = place else { continue };
+            if place.at == DockPlacement::Center {
+                continue;
+            }
+            let current = if is_terminal { self.terminal_at } else { self.explorer_at };
+            let size = place.size.map(px);
+            if place.at != current {
+                self.dock.update(cx, |d, cx| {
+                    if is_terminal {
+                        rehome(d, self.terminal.clone(), place.at, size, window, cx)
+                    } else {
+                        rehome(d, self.explorer.clone(), place.at, size, window, cx)
+                    }
+                });
+                if is_terminal {
+                    self.terminal_at = place.at;
+                } else {
+                    self.explorer_at = place.at;
+                }
+            }
+            if let Some(size) = size {
+                self.dock.update(cx, |d, cx| d.set_dock_size(place.at, size, window, cx));
+            }
+            open.push((place.at, place.open));
+        }
+        for (at, wanted) in open {
+            // Two panels in one region: open if either was.
+            let wanted = wanted
+                || [&saved.terminal, &saved.explorer].iter().any(|p| p.as_ref().is_some_and(|p| p.at == at && p.open));
+            self.dock.update(cx, |d, cx| {
+                if d.has_dock(at) && d.is_dock_open(at) != wanted {
+                    d.toggle_dock(at, window, cx);
+                }
+            });
+        }
+
+        let Some(area) = saved.code.and_then(|a| a.prune(&|p: &Path| p.is_file())) else { return };
+        let Some(first) = area.first_file().cloned() else { return };
+        self.open_file(first.path.clone(), window, cx);
+        let Some(seed) = self.editor_of_path(&first.path, cx).and_then(|e| self.group_of(&e, cx)) else { return };
+        self.place_area(&area, seed, window, cx);
+
+        // The split sizes, matched split by split in walking order.
+        let mut splits = Vec::new();
+        if let Some(tree) = self.dock.read(cx).layout(DockPlacement::Center) {
+            tree.root().walk(&mut |node| {
+                if let PaneRef::Split { children, .. } = node.kind() {
+                    if children.len() >= 2 {
+                        splits.push((node.id(), children.len()));
+                    }
+                }
+            });
+        }
+        for ((node, count), sizes) in splits.into_iter().zip(area.split_sizes()) {
+            if sizes.len() == count {
+                self.dock.update(cx, |d, cx| d.set_split_sizes(node, sizes.into_iter().map(px).collect(), window, cx));
+            }
+        }
+
+        for file in area.files() {
+            if file.line > 1 {
+                if let Some(editor) = self.editor_of_path(&file.path, cx) {
+                    editor.update(cx, |e, cx| e.go_to_line(file.line, window, cx));
+                }
+            }
+        }
+        let focus = saved.active.and_then(|p| self.editor_of_path(&p, cx)).or_else(|| self.editor_of_path(&first.path, cx));
+        if let Some(editor) = focus {
+            self.reveal(editor, DockPlacement::Center, window, cx);
+        }
+    }
+
+    /// Opens an area's files around its first one, already open in `seed`.
+    fn place_area(&mut self, area: &session::Area, seed: NodeId, window: &mut Window, cx: &mut Context<Self>) {
+        match area {
+            session::Area::Tabs { files, active } => {
+                for file in files.iter().skip(1) {
+                    let editor = EditorPanel::new(Some(file.path.clone()), window, cx);
+                    self.add_editor(&editor, Some(Place::Group(seed)), window, cx);
+                }
+                if let Some(editor) = files.get(*active).and_then(|f| self.editor_of_path(&f.path, cx)) {
+                    let id = PanelId::from(editor.entity_id());
+                    self.dock.update(cx, |d, cx| d.select_panel(id, window, cx));
+                }
+            }
+            session::Area::Split { vertical, children, .. } => {
+                let side = if *vertical { Placement::Bottom } else { Placement::Right };
+                // Each area's first file first, side by side, so that the
+                // areas nest the way they did; then the rest of each.
+                let mut seeds = vec![seed];
+                for child in children.iter().skip(1) {
+                    let (Some(first), Some(&previous)) = (child.first_file(), seeds.last()) else { return };
+                    let editor = EditorPanel::new(Some(first.path.clone()), window, cx);
+                    self.add_editor(&editor, Some(Place::Beside(previous, side)), window, cx);
+                    let Some(node) = self.group_of(&editor, cx) else { return };
+                    seeds.push(node);
+                }
+                for (child, seed) in children.iter().zip(seeds) {
+                    self.place_area(child, seed, window, cx);
+                }
+            }
+        }
+    }
+
+    fn editor_of_path(&self, path: &Path, cx: &App) -> Option<Entity<EditorPanel>> {
+        let path = path.canonicalize().unwrap_or(path.to_path_buf());
+        self.editors.iter().find(|e| e.read(cx).path() == Some(path.as_path()) && self.is_in_dock(e, cx)).cloned()
+    }
+
+    fn group_of(&self, editor: &Entity<EditorPanel>, cx: &App) -> Option<NodeId> {
+        self.dock.read(cx).layout(DockPlacement::Center)?.find_panel_node(PanelId::from(editor.entity_id()))
     }
 
     /// Re-reads the git branch every few seconds (a checkout in the terminal
@@ -664,28 +921,44 @@ impl Workspace {
         let blank = replaced;
         let editor = EditorPanel::new(Some(path), window, cx);
         editor.update(cx, |e, cx| e.set_preview(preview, cx));
-        let id = PanelId::from(editor.entity_id());
+        let place = target.map(|node| match split {
+            Some(side) => Place::Beside(node, side),
+            None => Place::Group(node),
+        });
+        self.add_editor(&editor, place, window, cx);
         self.dock.update(cx, |d, cx| {
-            // Added to the first area, then moved where it belongs.
-            d.add_panel_view(panel_handle(editor.clone()), DockPlacement::Center, None, window, cx);
-            if let Some(node) = target {
-                let landed = d.layout(DockPlacement::Center).and_then(|t| t.find_panel_node(id));
-                match split {
-                    Some(placement) => {
-                        d.move_panel(id, InsertTarget::Split { node, placement, size: None }, window, cx)
-                    }
-                    None if landed != Some(node) => {
-                        d.move_panel(id, InsertTarget::Tabs { node, ix: None, activate: true }, window, cx)
-                    }
-                    None => {}
-                }
-            }
             for old in blank {
                 d.remove_panel(old, window, cx);
             }
         });
-        self.track_editor(editor.clone(), window, cx);
         self.reveal(editor, DockPlacement::Center, window, cx);
+    }
+
+    /// Adds a new editor to the center: into an area, beside one, or (with
+    /// no place) into the first area.
+    fn add_editor(
+        &mut self,
+        editor: &Entity<EditorPanel>,
+        place: Option<Place>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = PanelId::from(editor.entity_id());
+        self.dock.update(cx, |d, cx| {
+            // Added to the first area, then moved where it belongs.
+            d.add_panel_view(panel_handle(editor.clone()), DockPlacement::Center, None, window, cx);
+            let landed = d.layout(DockPlacement::Center).and_then(|t| t.find_panel_node(id));
+            match place {
+                Some(Place::Beside(node, placement)) => {
+                    d.move_panel(id, InsertTarget::Split { node, placement, size: None }, window, cx)
+                }
+                Some(Place::Group(node)) if landed != Some(node) => {
+                    d.move_panel(id, InsertTarget::Tabs { node, ix: None, activate: true }, window, cx)
+                }
+                _ => {}
+            }
+        });
+        self.track_editor(editor.clone(), window, cx);
     }
 
     /// Moves the focused panel (terminal or file list) to another region.
@@ -2084,6 +2357,59 @@ mod tests {
         cx.run_until_parked();
         assert!(!palette_open(&workspace, cx));
         assert_eq!(focused_file(&workspace, cx).as_deref(), Some("speed.toml"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_session_puts_back_the_areas_the_files_and_the_cursor(cx: &mut TestAppContext) {
+        let dir = project("session");
+        std::fs::write(dir.join("src/util.c"), "int a;\nint b;\nint c;\n").unwrap();
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| {
+                w.session_key = Some(dir.canonicalize().unwrap());
+                w.open_file(dir.join("src/main.c"), window, cx);
+                w.open_file_in(dir.join("Makefile"), false, Some(gpui_kit::base::Placement::Right), window, cx);
+                w.open_file(dir.join("src/util.c"), window, cx);
+                let util = w.editor_of_path(&dir.join("src/util.c"), cx).unwrap();
+                util.update(cx, |e, cx| e.go_to_line(3, window, cx));
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(areas(&workspace, cx), [vec!["main.c"], vec!["Makefile", "util.c"]]);
+        let saved = cx.update(|_, cx| workspace.read(cx).session(cx)).unwrap();
+        assert_eq!(saved.active, Some(dir.join("src/util.c").canonicalize().unwrap()));
+
+        let close_all = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                workspace.update(cx, |w, cx| {
+                    for editor in w.editors.clone() {
+                        w.dock.update(cx, |d, cx| d.remove_panel(editor, window, cx));
+                    }
+                })
+            });
+            cx.run_until_parked();
+        };
+        close_all(cx);
+        assert!(areas(&workspace, cx).iter().all(Vec::is_empty));
+
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.restore(saved.clone(), window, cx)));
+        cx.run_until_parked();
+        assert_eq!(areas(&workspace, cx), [vec!["main.c"], vec!["Makefile", "util.c"]]);
+        assert_eq!(focused_file(&workspace, cx).as_deref(), Some("util.c"));
+        let line = cx.update(|_, cx| {
+            let w = workspace.read(cx);
+            w.editor_of_path(&dir.join("src/util.c"), cx).unwrap().read(cx).cursor(cx).0
+        });
+        assert_eq!(line, 3);
+        assert_eq!(cx.update(|_, cx| workspace.read(cx).session(cx)).unwrap(), saved, "same session again");
+
+        // A file deleted since is left out, and its area with it.
+        close_all(cx);
+        std::fs::remove_file(dir.join("Makefile")).unwrap();
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.restore(saved.clone(), window, cx)));
+        cx.run_until_parked();
+        assert_eq!(areas(&workspace, cx), [vec!["main.c"], vec!["util.c"]]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
