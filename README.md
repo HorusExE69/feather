@@ -13,7 +13,7 @@ feather mon-projet/    # un dossier, un fichier, ou rien pour le dossier courant
 | Raccourci | Action |
 |---|---|
 | ``ctrl-` `` | aller dans le terminal (il s'ouvre s'il était masqué) ; s'il a déjà le focus, le masquer et revenir au code |
-| `alt-`` ` | amener le terminal dans le dossier du fichier ouvert |
+| `ctrl-alt-`` ` | amener le terminal dans le dossier du fichier ouvert |
 | `ctrl-1` | revenir au code |
 | `ctrl-shift-e` | aller dans la liste des fichiers ; rappuyer revient au code |
 | `ctrl-b` | afficher ou masquer la liste des fichiers |

@@ -206,7 +206,7 @@ impl Palette {
                 .map(|&i| {
                     let command = &self.commands[i];
                     let label: SharedString = command.label.into();
-                    let shortcut = Kbd::binding_for_action(command.action.as_ref(), None, window);
+                    let shortcut = shortcut_for(command.action.as_ref(), window);
                     CommandItem::new().label(command.label).child(move |_, _| {
                         div()
                             .w_full()
@@ -227,6 +227,14 @@ impl Palette {
             }
         }
     }
+}
+
+/// The shortcut shown next to a command. The palette has the focus while it
+/// looks, so bindings scoped to the editor (toggle comment, move line...)
+/// are looked up in the editor's context too.
+pub fn shortcut_for(action: &dyn Action, window: &Window) -> Option<Kbd> {
+    Kbd::binding_for_action(action, None, window)
+        .or_else(|| Kbd::binding_for_action(action, Some("EditorPanel"), window))
 }
 
 impl EventEmitter<PaletteEvent> for Palette {}

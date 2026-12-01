@@ -99,7 +99,7 @@ Chaque serveur installable est décrit par une recette `github`, `npm` ou `pip`.
 - **Windows :** le terminal ouvre WSL (sa distribution par défaut, dans le dossier du projet) quand il est installé, PowerShell sinon.
 - **Explorateur :** une icône colorée par type de fichier (C, `.h`, C++, Python, Rust, Makefile, Markdown, shell, config, JSON, images), en glyphes Nerd Font.
 - **Indentation par défaut :** 4 espaces en Python, une tabulation de largeur 4 partout ailleurs ; la barre d'état l'affiche. Réglable par langage avec `settings.toml`.
-- **`alt-`` ` :** le terminal va dans le dossier du fichier ouvert (la ligne en cours du shell est effacée avant le `cd`) et prend le focus.
+- **`ctrl-alt-`` ` :** le terminal va dans le dossier du fichier ouvert (la ligne en cours du shell est effacée avant le `cd`) et prend le focus. Pas `alt-`` ` comme prévu d'abord : GNOME s'en sert pour passer d'une fenêtre à l'autre d'une même application.
 
 **Pour plus tard, à leur étape :**
 - **Trois modes d'onglets (étape 2, avec `settings.toml`) :**

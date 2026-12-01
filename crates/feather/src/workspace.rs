@@ -53,7 +53,8 @@ pub fn init(cx: &mut App) {
 
     cx.bind_keys([
         KeyBinding::new("ctrl-`", ToggleTerminal, None),
-        KeyBinding::new("alt-`", TerminalToFileFolder, None),
+        // Not alt-`: GNOME uses it to switch between an app's windows.
+        KeyBinding::new("ctrl-alt-`", TerminalToFileFolder, None),
         KeyBinding::new("ctrl-p", OpenFileFinder, None),
         KeyBinding::new("ctrl-shift-p", OpenCommands, None),
         // Only in the editor: in the terminal, ctrl-g cancels the shell line.
@@ -382,7 +383,7 @@ impl Workspace {
         }
     }
 
-    /// alt-`: the terminal goes to the folder of the file being edited, and
+    /// ctrl-alt-`: the terminal goes to the folder of the file being edited, and
     /// gets the focus.
     fn terminal_to_file_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let folder = self
@@ -990,5 +991,20 @@ mod tests {
         assert!(!palette_open(&workspace, cx));
         assert_eq!(focused(&workspace, cx), "editor");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_palette_shows_shortcuts_of_editor_commands_too(cx: &mut TestAppContext) {
+        let (_workspace, cx) = open(cx);
+        let found = |action: Box<dyn gpui_kit::Action>, cx: &mut VisualTestContext| {
+            cx.update(|window, _| crate::palette::shortcut_for(action.as_ref(), window).is_some())
+        };
+        // Bound everywhere.
+        assert!(found(Box::new(super::OpenFileFinder), cx));
+        assert!(found(Box::new(super::TerminalToFileFolder), cx));
+        // Bound only in the editor (the palette has the focus when it looks).
+        assert!(found(Box::new(crate::editor_panel::ToggleComment), cx));
+        assert!(found(Box::new(crate::editor_panel::MoveLineDown), cx));
+        assert!(found(Box::new(crate::editor_panel::DuplicateLine), cx));
     }
 }
