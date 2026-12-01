@@ -18,7 +18,7 @@ use alacritty_terminal::{
 use futures::{StreamExt as _, channel::mpsc};
 use gpui_kit::{
     component::{
-        ActiveTheme as _, ElementExt as _,
+        ActiveTheme as _, ElementExt as _, Theme,
         dock::{BasePanel, Panel, PanelEvent},
     },
     *,
@@ -428,7 +428,7 @@ fn key_to_bytes(k: &Keystroke, mode: TermMode) -> Option<Cow<'static, [u8]>> {
     Some(Cow::Borrowed(seq))
 }
 
-/// ANSI colors. A sober dark palette for now; themes take over in step 2.
+/// ANSI colors, taken from the theme.
 struct AnsiColors {
     fg: Hsla,
     bg: Hsla,
@@ -445,13 +445,16 @@ fn rgb_to_hsla(c: Rgb) -> Hsla {
 }
 
 impl AnsiColors {
-    fn new(fg: Hsla, bg: Hsla) -> Self {
+    /// The 16 ANSI colors from the theme's base colors (normal, then
+    /// bright), so the terminal follows the theme. "Black" is the theme's
+    /// muted color, to stay readable on a dark background.
+    fn from_theme(t: &Theme) -> Self {
         let ansi = [
-            0x3f4451, 0xe05561, 0x8cc265, 0xd18f52, 0x4aa5f0, 0xc162de, 0x42b3c2, 0xd7dae0,
-            0x5c6370, 0xff616e, 0xa5e075, 0xf0a45d, 0x4dc4ff, 0xde73ff, 0x4cd1e0, 0xe6e6e6,
-        ]
-        .map(hex);
-        Self { fg, bg, cursor: fg, ansi }
+            t.muted, t.red, t.green, t.yellow, t.blue, t.magenta, t.cyan, t.foreground.opacity(0.85),
+            t.muted_foreground, t.red_light, t.green_light, t.yellow_light, t.blue_light, t.magenta_light,
+            t.cyan_light, t.foreground,
+        ];
+        Self { fg: t.foreground, bg: t.background, cursor: t.caret, ansi }
     }
 
     fn color(&self, color: AnsiColor, colors: &Colors) -> Hsla {
@@ -534,8 +537,8 @@ impl Focusable for TerminalPanel {
 
 impl Render for TerminalPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (fg, bg) = (cx.theme().foreground, cx.theme().background);
-        let colors = AnsiColors::new(fg, bg);
+        let colors = AnsiColors::from_theme(cx.theme());
+        let (fg, bg) = (colors.fg, colors.bg);
         let focused = self.focus_handle.is_focused(window);
         let lines = self.build_lines(&colors, focused);
         let line_height = self.cell.height;

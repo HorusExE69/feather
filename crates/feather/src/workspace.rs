@@ -251,21 +251,29 @@ impl Workspace {
             return;
         }
         let dir = config::config_dir();
-        let (settings_path, keymap_path) = (dir.join("settings.toml"), dir.join("keymap.toml"));
+        let (settings_path, keymap_path, themes_dir) =
+            (dir.join("settings.toml"), dir.join("keymap.toml"), dir.join("themes"));
         cx.spawn_in(window, async move |this, cx| {
             let mut settings_watch = config::FileWatch::default();
             let mut keymap_watch = config::FileWatch::default();
+            let mut themes_watch = config::FolderWatch::default();
             // Already loaded at startup.
             settings_watch.changed(&settings_path);
             keymap_watch.changed(&keymap_path);
+            themes_watch.changed(&themes_dir);
             loop {
                 cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
                 let settings_changed = settings_watch.changed(&settings_path);
                 let keymap_changed = keymap_watch.changed(&keymap_path);
-                if !settings_changed && !keymap_changed {
+                let themes_changed = themes_watch.changed(&themes_dir);
+                if !settings_changed && !keymap_changed && !themes_changed {
                     continue;
                 }
-                let alive = this.update_in(cx, |_: &mut Self, _, cx| {
+                let alive = this.update_in(cx, |this: &mut Self, window, cx| {
+                    if themes_changed {
+                        config::reload_themes(cx);
+                        this.apply_settings(window, cx);
+                    }
                     if settings_changed {
                         // Applied through the observer when they changed.
                         config::reload_settings(&dir, cx);
@@ -1255,5 +1263,22 @@ mod tests {
         cx.simulate_keystrokes("ctrl-/");
         assert_eq!(text(cx), original);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_theme_is_picked_by_name_and_an_unknown_one_is_reported(cx: &mut TestAppContext) {
+        let (_workspace, cx) = open(cx);
+        let background = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| gpui_kit::component::Theme::global(cx).background)
+        };
+        let dark = background(cx);
+        cx.update(|_, cx| crate::config::set_setting(&["theme"], toml_edit::value("Verdant"), cx)).unwrap();
+        let verdant: gpui_kit::Hsla = gpui_kit::rgb(0x1b1720).into();
+        assert_eq!(background(cx), verdant, "Verdant's background");
+        // An unknown name: reported, and dark instead.
+        cx.update(|_, cx| crate::config::set_setting(&["theme"], toml_edit::value("Nope"), cx)).unwrap();
+        assert_eq!(background(cx), dark);
+        let error = cx.update(|_, cx| cx.global::<crate::config::ConfigErrors>().settings.clone());
+        assert!(error.unwrap_or_default().contains("Nope"));
     }
 }

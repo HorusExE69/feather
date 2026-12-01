@@ -54,6 +54,8 @@ La page **Réglages** (`ctrl-,`) permet de tout changer sans ouvrir ces fichiers
 - **`settings.toml`** : thème (`dark`, `light` ou `system`), police et taille de l'éditeur et du terminal, taille du texte de l'interface, délai de sauvegarde automatique (`0` la désactive), indentation par langage (`python = { spaces = 4 }`, `c = { tabs = 4 }`, `default = …` pour les autres).
 - **`keymap.toml`** : tes raccourcis, par section (`[global]`, `[editor]`, `[terminal]`, `[explorer]`), au format `"touches" = "action"`. `mod` vaut Cmd sur macOS et Ctrl ailleurs ; une action vide (`""`) désactive le raccourci par défaut. Le fichier créé liste en commentaire tous les raccourcis actuels avec le nom de leur action.
 
+**Thèmes.** `theme` vaut `"dark"`, `"light"`, `"system"` ou le nom d'un thème. **Verdant** est fourni (palette sakura, menthe, lavande sur fond prune). Tes thèmes vont dans le dossier `themes/` de la config, au format TOML ; ils sont rechargés dès que tu les enregistres. Au premier lancement, `themes/verdant.toml` y est copié pour servir d'exemple : copie-le, change `name` et les couleurs. Chaque clé est facultative, une couleur absente garde celle du thème sombre ou clair par défaut. Le terminal prend ses couleurs dans le thème.
+
 `FEATHER_CONFIG_DIR=/un/dossier feather` utilise un autre dossier de config.
 
 ## Mesurer les performances

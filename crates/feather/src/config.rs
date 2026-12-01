@@ -17,9 +17,9 @@ use std::{
 };
 
 use gpui_kit::{
-    App, Global, KeyBinding, KeyBindingContextPredicate, NoAction, OperatingSystem, Window,
-    WindowAppearance, px,
-    component::{Theme, ThemeMode, input::TabSize},
+    App, Global, KeyBinding, KeyBindingContextPredicate, NoAction, OperatingSystem, SharedString,
+    Window, WindowAppearance, px,
+    component::{Theme, ThemeConfig, ThemeMode, ThemeRegistry, input::TabSize},
 };
 use serde::Deserialize;
 
@@ -28,16 +28,6 @@ pub fn config_dir() -> PathBuf {
         return dir.into();
     }
     dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("feather")
-}
-
-/// Light or dark: fixed, or following the system.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum Appearance {
-    #[default]
-    Dark,
-    Light,
-    System,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -99,7 +89,9 @@ impl Indent {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
-    pub theme: Appearance,
+    /// "dark", "light", "system" (follows the system), or the name of a
+    /// theme from the themes folder or built in, like "Verdant".
+    pub theme: String,
     pub editor: EditorSettings,
     pub terminal: TerminalSettings,
     pub ui: UiSettings,
@@ -113,7 +105,7 @@ impl Default for Settings {
         indent.insert("default".into(), Indent { tabs: Some(4), spaces: None });
         indent.insert("python".into(), Indent { tabs: None, spaces: Some(4) });
         Self {
-            theme: Appearance::default(),
+            theme: "dark".into(),
             editor: EditorSettings::default(),
             terminal: TerminalSettings::default(),
             ui: UiSettings::default(),
@@ -246,7 +238,9 @@ pub fn apply_keymap(user: &[UserBinding], cx: &mut App) -> Result<(), String> {
 pub const DEFAULT_SETTINGS: &str = r#"# Réglages de Feather. Rechargés dès que tu enregistres ce fichier.
 # Une ligne absente ou supprimée garde sa valeur par défaut.
 
-# Thème : "dark" (sombre), "light" (clair) ou "system" (suit le système).
+# Thème : "dark" (sombre), "light" (clair), "system" (suit le système),
+# ou le nom d'un thème : "Verdant" est fourni, et tes thèmes vont dans le
+# dossier themes/ à côté de ce fichier (voir themes/verdant.toml).
 theme = "dark"
 
 [editor]
@@ -336,6 +330,12 @@ pub fn ensure_files(dir: &Path, cx: &App) -> std::io::Result<()> {
     if !keymap.exists() {
         std::fs::write(&keymap, default_keymap(cx))?;
     }
+    // A copy of Verdant to start your own themes from.
+    let themes = dir.join("themes");
+    if !themes.exists() {
+        std::fs::create_dir_all(&themes)?;
+        std::fs::write(themes.join("verdant.toml"), BUILTIN_THEMES[0])?;
+    }
     Ok(())
 }
 
@@ -344,13 +344,14 @@ pub fn ensure_files(dir: &Path, cx: &App) -> std::io::Result<()> {
 pub struct ConfigErrors {
     pub settings: Option<String>,
     pub keymap: Option<String>,
+    pub themes: Option<String>,
 }
 
 impl Global for ConfigErrors {}
 
 impl ConfigErrors {
     pub fn first(&self) -> Option<&str> {
-        self.settings.as_deref().or(self.keymap.as_deref())
+        self.settings.as_deref().or(self.keymap.as_deref()).or(self.themes.as_deref())
     }
 }
 
@@ -375,6 +376,7 @@ pub fn load(cx: &mut App) {
     cx.set_global(ConfigErrors::default());
     if cfg!(test) {
         cx.set_global(ConfigDir(None));
+        reload_themes(cx);
         return;
     }
     let dir = config_dir();
@@ -383,6 +385,7 @@ pub fn load(cx: &mut App) {
         cx.global_mut::<ConfigErrors>().settings = Some(format!("{} : {e}", dir.display()));
         return;
     }
+    reload_themes(cx);
     reload_settings(&dir, cx);
     reload_keymap(&dir, cx);
 }
@@ -415,18 +418,104 @@ pub fn reload_keymap(dir: &Path, cx: &mut App) {
     cx.global_mut::<ConfigErrors>().keymap = result.err().map(|e| format!("keymap.toml : {}", compact(&e)));
 }
 
+/// Themes shipped inside Feather.
+const BUILTIN_THEMES: &[&str] = &[include_str!("../themes/verdant.toml")];
+
+/// Every theme that can be picked by name: the built-in ones, then the
+/// themes folder's (a file with the same name replaces a built-in theme).
+#[derive(Default)]
+pub struct Themes(pub Vec<Rc<ThemeConfig>>);
+
+impl Global for Themes {}
+
+impl Themes {
+    pub fn find(&self, name: &str) -> Option<&Rc<ThemeConfig>> {
+        self.0.iter().find(|t| t.name.as_ref().eq_ignore_ascii_case(name))
+    }
+
+    pub fn names(&self) -> Vec<SharedString> {
+        self.0.iter().map(|t| t.name.clone()).collect()
+    }
+}
+
+/// A theme file: gpui-kit's theme format, in TOML; every key is optional.
+pub fn parse_theme(text: &str) -> Result<ThemeConfig, String> {
+    let theme: ThemeConfig = toml::from_str(text).map_err(|e| e.to_string())?;
+    if theme.name.is_empty() {
+        return Err("il manque name = \"…\"".into());
+    }
+    Ok(theme)
+}
+
+/// Reloads the built-in themes and the themes folder's; a broken file is
+/// skipped and reported.
+pub fn reload_themes(cx: &mut App) {
+    let mut themes: Vec<Rc<ThemeConfig>> =
+        BUILTIN_THEMES.iter().filter_map(|text| parse_theme(text).ok()).map(Rc::new).collect();
+    let mut error = None;
+    if let Some(dir) = cx.try_global::<ConfigDir>().and_then(|d| d.0.clone()) {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(dir.join("themes"))
+            .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "toml")).collect())
+            .unwrap_or_default();
+        files.sort();
+        for path in files {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| parse_theme(&t)) {
+                Ok(theme) => {
+                    themes.retain(|t| !t.name.as_ref().eq_ignore_ascii_case(&theme.name));
+                    themes.push(Rc::new(theme));
+                }
+                Err(e) => error = Some(format!("themes/{name} : {}", compact(&e))),
+            }
+        }
+    }
+    cx.set_global(Themes(themes));
+    cx.global_mut::<ConfigErrors>().themes = error;
+}
+
 /// Applies the theme and the fonts of the settings. With "system", the
 /// window's appearance decides (dark until there is a window).
 pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
     let settings = cx.global::<Settings>().clone();
-    let dark = match settings.theme {
-        Appearance::Dark => true,
-        Appearance::Light => false,
-        Appearance::System => window
-            .map(|w| matches!(w.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark))
-            .unwrap_or(true),
+    let system_dark = window
+        .map(|w| matches!(w.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark))
+        .unwrap_or(true);
+    let custom = cx.try_global::<Themes>().and_then(|t| t.find(&settings.theme)).cloned();
+    let (default_dark, default_light) = {
+        let registry = ThemeRegistry::global(cx);
+        (registry.default_dark_theme().clone(), registry.default_light_theme().clone())
     };
-    Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
+    let mut unknown = false;
+    let mode = {
+        let theme = Theme::global_mut(cx);
+        // Back to the defaults, then the chosen theme on top.
+        theme.dark_theme = default_dark;
+        theme.light_theme = default_light;
+        match settings.theme.as_str() {
+            "dark" => ThemeMode::Dark,
+            "light" => ThemeMode::Light,
+            "system" => if system_dark { ThemeMode::Dark } else { ThemeMode::Light },
+            _ => match custom {
+                Some(config) => {
+                    if config.mode.is_dark() {
+                        theme.dark_theme = config.clone();
+                    } else {
+                        theme.light_theme = config.clone();
+                    }
+                    config.mode
+                }
+                None => {
+                    unknown = true;
+                    ThemeMode::Dark
+                }
+            },
+        }
+    };
+    if unknown {
+        cx.global_mut::<ConfigErrors>().settings =
+            Some(format!("settings.toml : thème inconnu « {} » (sombre à la place)", settings.theme));
+    }
+    Theme::change(mode, None, cx);
     let ui_size = settings.ui.font_size.unwrap_or(ui_default_font_size(cx)).max(8.);
     let theme = Theme::global_mut(cx);
     theme.mono_font_family = settings.editor.font_family.clone().into();
@@ -599,6 +688,26 @@ pub fn edit_toml(text: &str, keys: &[&str], value: toml_edit::Item) -> Result<St
     Ok(doc.to_string())
 }
 
+/// Notices when a folder's files change (added, removed or modified).
+#[derive(Default)]
+pub struct FolderWatch {
+    seen: Vec<(PathBuf, Option<SystemTime>)>,
+}
+
+impl FolderWatch {
+    pub fn changed(&mut self, dir: &Path) -> bool {
+        let mut now: Vec<(PathBuf, Option<SystemTime>)> = std::fs::read_dir(dir)
+            .map(|rd| {
+                rd.flatten().map(|e| (e.path(), e.metadata().and_then(|m| m.modified()).ok())).collect()
+            })
+            .unwrap_or_default();
+        now.sort();
+        let changed = now != self.seen;
+        self.seen = now;
+        changed
+    }
+}
+
 /// Notices when a file changes, by its modification time.
 #[derive(Default)]
 pub struct FileWatch {
@@ -629,8 +738,8 @@ mod tests {
     fn mistakes_are_reported_with_their_line() {
         let err = Settings::parse("theme = \"dark\"\n[editor]\nfontsize = 12\n").unwrap_err();
         assert!(err.contains("line 3") && err.contains("fontsize"), "{err}");
-        let err = Settings::parse("theme = \"blue\"").unwrap_err();
-        assert!(err.contains("blue"), "{err}");
+        let err = Settings::parse("theme = 3").unwrap_err();
+        assert!(err.contains("line 1"), "{err}");
         let err = Settings::parse("[indent]\nc = { tabs = 4, spaces = 4 }").unwrap_err();
         assert!(err.contains("indent.c"), "{err}");
     }
@@ -659,6 +768,16 @@ mod tests {
     fn zoom_adds_to_the_code_only() {
         let s = Settings::parse("[editor]\nfont_size = 13\n[terminal]\nfont_size = 12\n[ui]\nzoom = 2\n").unwrap();
         assert_eq!((s.editor_font_size(), s.terminal_font_size()), (15., 12.), "only the code zooms");
+    }
+
+    #[test]
+    fn the_built_in_themes_parse() {
+        for text in BUILTIN_THEMES {
+            let theme = parse_theme(text).unwrap();
+            assert!(!theme.name.is_empty());
+        }
+        assert_eq!(parse_theme(BUILTIN_THEMES[0]).unwrap().name.as_ref(), "Verdant");
+        assert!(parse_theme("mode = \"dark\"").unwrap_err().contains("name"));
     }
 
     #[test]

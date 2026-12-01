@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    config::{self, Appearance, ConfigErrors, Settings},
+    config::{self, ConfigErrors, Settings, Themes},
     workspace::Workspace,
 };
 
@@ -88,17 +88,16 @@ fn font_family(keys: &'static [&'static str], read: fn(&Settings) -> &String) ->
     )
 }
 
-fn appearance_page() -> SettingPage {
-    let theme = SettingField::dropdown(
-        vec![("dark".into(), "Sombre".into()), ("light".into(), "Clair".into()), ("system".into(), "Comme le système".into())],
-        |cx| {
-            match settings(cx).theme {
-                Appearance::Dark => "dark",
-                Appearance::Light => "light",
-                Appearance::System => "system",
-            }
-            .into()
-        },
+fn appearance_page(cx: &App) -> SettingPage {
+    let mut options: Vec<(SharedString, SharedString)> =
+        vec![("dark".into(), "Sombre".into()), ("light".into(), "Clair".into()), ("system".into(), "Comme le système".into())];
+    // The built-in and themes-folder themes, by name.
+    for name in cx.try_global::<Themes>().map(|t| t.names()).unwrap_or_default() {
+        options.push((name.clone(), name));
+    }
+    let theme = SettingField::scrollable_dropdown(
+        options,
+        |cx| settings(cx).theme.clone().into(),
         |value: SharedString, cx| set(&["theme"], toml_edit::value(value.as_ref()), cx),
     );
     let ui_size = SettingField::number_input(
@@ -116,7 +115,7 @@ fn appearance_page() -> SettingPage {
     );
     SettingPage::new("Apparence").group(
         SettingGroup::new()
-            .item(SettingItem::new("Thème", theme).description("Sombre, clair, ou comme le système."))
+            .item(SettingItem::new("Thème", theme).description("Sombre, clair, comme le système, ou un thème (Verdant, ou les tiens dans themes/)."))
             .item(SettingItem::new("Taille du texte de l'interface", ui_size).description("Onglets, explorateur, palette."))
             .item(SettingItem::new("Zoom du code", zoom).description("Agrandit le texte de l'éditeur de 1 px par cran (ctrl-= / ctrl-- / ctrl-0).")),
     )
@@ -308,7 +307,7 @@ impl Render for SettingsPanel {
         let recording = self.recording.as_ref().map(|(a, _)| a.clone());
         div().track_focus(&self.focus_handle).size_full().child(
             SettingsView::new("feather-settings").sidebar_width(px(200.)).pages(vec![
-                appearance_page(),
+                appearance_page(cx),
                 editor_page(),
                 terminal_page(),
                 indentation_page(),

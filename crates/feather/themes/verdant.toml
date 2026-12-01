@@ -1,0 +1,130 @@
+# Verdant: the pastel palette of the Verdant Oh My Zsh theme (sakura, mint,
+# lavender, sky, peach) on a deep plum background.
+#
+# A theme file uses gpui-kit's theme format, in TOML. Every key is optional:
+# a missing color keeps the default dark (or light) theme's. To make your own,
+# copy this file into the themes folder, change `name` and the colors, and
+# pick it in the settings (theme = "My theme").
+
+name = "Verdant"
+mode = "dark"
+
+[colors]
+background = "#1b1720"
+foreground = "#f2e6ee"
+border = "#2e2833"
+"window.border" = "#2e2833"
+caret = "#f2a7c3"
+ring = "#b9a7e8"
+overlay = "#0d0b1080"
+"selection.background" = "#3d304899"
+
+"muted.background" = "#252029"
+"muted.foreground" = "#9b91a5"
+"accent.background" = "#2a2430"
+"accent.foreground" = "#f5eaf0"
+"primary.background" = "#a8dcc5"
+"primary.foreground" = "#1b1720"
+"primary.hover.background" = "#bfe6d4"
+"primary.active.background" = "#93cfb5"
+"secondary.background" = "#2a2430"
+"secondary.foreground" = "#f2e6ee"
+"secondary.hover.background" = "#332c3a"
+"secondary.active.background" = "#3a3242"
+
+"popover.background" = "#221d27"
+"popover.foreground" = "#f2e6ee"
+"input.border" = "#3a3240"
+
+"list.background" = "#1b1720"
+"list.even.background" = "#1e1a23"
+"list.head.background" = "#17141b"
+"list.active.background" = "#2f2836"
+"list.active.border" = "#a8dcc5"
+"list.highlight.foreground" = "#f2a7c3"
+
+"sidebar.background" = "#17141b"
+"sidebar.foreground" = "#d8cde0"
+"sidebar.border" = "#2e2833"
+"sidebar.accent.background" = "#2a2430"
+"sidebar.accent.foreground" = "#f5eaf0"
+"sidebar.primary.background" = "#a8dcc5"
+"sidebar.primary.foreground" = "#1b1720"
+
+"tab_bar.background" = "#17141b"
+"tab.background" = "#17141b"
+"tab.foreground" = "#9b91a5"
+"tab.active.background" = "#1b1720"
+"tab.active.foreground" = "#f5eaf0"
+"title_bar.background" = "#17141b"
+"title_bar.border" = "#2e2833"
+"status_bar.background" = "#17141b"
+"status_bar.border" = "#2e2833"
+
+"scrollbar.background" = "#00000000"
+"scrollbar.thumb.background" = "#3a324099"
+"scrollbar.thumb.hover.background" = "#4a4152"
+
+"link.foreground" = "#a8d8e8"
+"link.hover.foreground" = "#c6e6f1"
+"link.active.foreground" = "#a8d8e8"
+"danger.background" = "#e58aa8"
+"danger.foreground" = "#1b1720"
+"warning.background" = "#f5d6a5"
+"warning.foreground" = "#1b1720"
+"success.background" = "#a8dcc5"
+"success.foreground" = "#1b1720"
+"info.background" = "#a8d8e8"
+"info.foreground" = "#1b1720"
+"drag_border" = "#a8dcc5"
+"drop_target.background" = "#a8dcc533"
+
+# Also the terminal's ANSI colors (normal and bright).
+"base.red" = "#f2a7c3"
+"base.red.light" = "#ffbed3"
+"base.green" = "#a8dcc5"
+"base.green.light" = "#c4ebd9"
+"base.yellow" = "#f5d6a5"
+"base.yellow.light" = "#ffe4b9"
+"base.blue" = "#a8d8e8"
+"base.blue.light" = "#c6e6f1"
+"base.magenta" = "#d9a0d5"
+"base.magenta.light" = "#e8bde5"
+"base.cyan" = "#9fd8d0"
+"base.cyan.light" = "#bfe8e2"
+
+[highlight]
+"editor.background" = "#1b1720"
+"editor.foreground" = "#f2e6ee"
+"editor.active_line.background" = "#231e28"
+"editor.line_number" = "#5e5566"
+"editor.active_line_number" = "#d8cde0"
+"editor.invisible" = "#3a3240"
+
+[highlight.syntax]
+keyword = { color = "#f2a7c3" }
+string = { color = "#a8dcc5" }
+"string.escape" = { color = "#9fd8d0" }
+"string.regex" = { color = "#9fd8d0" }
+"string.special" = { color = "#a8dcc5" }
+"string.special.symbol" = { color = "#d9a0d5" }
+function = { color = "#b9a7e8" }
+type = { color = "#a8d8e8" }
+constructor = { color = "#a8d8e8" }
+number = { color = "#f5d6a5" }
+boolean = { color = "#f5d6a5" }
+constant = { color = "#d9a0d5" }
+attribute = { color = "#b9a7e8" }
+property = { color = "#e8d8e3" }
+"variable.special" = { color = "#ffbed3" }
+tag = { color = "#f2a7c3" }
+title = { color = "#f5d6a5", font_weight = 600 }
+comment = { color = "#786c82", font_style = "italic" }
+"comment.doc" = { color = "#8a7f94", font_style = "italic" }
+embedded = { color = "#f2e6ee" }
+"text.literal" = { color = "#a8dcc5" }
+"text.code.span" = { color = "#a8dcc5" }
+link_text = { color = "#a8d8e8" }
+link_uri = { color = "#b9a7e8", font_style = "italic" }
+emphasis = { font_style = "italic" }
+"emphasis.strong" = { font_weight = 700 }

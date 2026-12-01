@@ -98,7 +98,9 @@ Chaque serveur installable est décrit par une recette `github`, `npm` ou `pip`.
 
 **Zoom :** `mod-=` / `mod--` / `mod-0` règlent `[ui] zoom`, un nombre de crans qui ajoute 1 px au texte du code seulement (à la demande de l'utilisateur : ni l'interface, ni le terminal) et se garde d'un lancement à l'autre ; les tailles de base ne sont pas touchées. La taille d'origine de l'interface est mémorisée au démarrage : repartir de la taille courante faisait s'empiler les changements.
 
-Restent pour l'étape 2 : les fichiers de thèmes (`themes/*.toml`), les modes d'onglets, les presets, la disposition et la reprise de session.
+**Thèmes (faits) :** `themes/*.toml` utilise le format de thème de gpui-kit (`ThemeConfig`) écrit en TOML, toutes les clés facultatives : couleurs de l'interface (`[colors]`), de l'éditeur et de la syntaxe (`[highlight]`, `[highlight.syntax]`). `theme = "Nom"` dans `settings.toml` le choisit ; un nom inconnu est signalé et le sombre prend le relais. **Verdant** est livré dans le binaire (et copié dans `themes/` au premier lancement comme exemple) ; un fichier du même nom le remplace. Le dossier est surveillé et rechargé à chaud. Les 16 couleurs ANSI du terminal viennent des couleurs de base du thème (`base.red`, `base.red.light`, …).
+
+Restent pour l'étape 2 :  (`themes/*.toml`), les modes d'onglets, les presets, la disposition et la reprise de session.
 
 ## Idées ajoutées le 1er décembre 2026
 
