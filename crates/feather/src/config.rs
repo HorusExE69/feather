@@ -91,6 +91,24 @@ pub struct TabsSettings {
     pub mode: TabMode,
 }
 
+/// Whether a missing language server is installed by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AutoInstall {
+    /// At the first file of its language.
+    #[default]
+    Always,
+    /// Only when asked (palette: "Installer un serveur de langage").
+    Ask,
+    Never,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct LspSettings {
+    pub auto_install: AutoInstall,
+}
+
 /// `{ tabs = 4 }` or `{ spaces = 4 }`.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -119,6 +137,7 @@ pub struct Settings {
     pub terminal: TerminalSettings,
     pub ui: UiSettings,
     pub tabs: TabsSettings,
+    pub lsp: LspSettings,
     /// By language name ("c", "python"...), plus "default" for the others.
     pub indent: BTreeMap<String, Indent>,
 }
@@ -134,6 +153,7 @@ impl Default for Settings {
             terminal: TerminalSettings::default(),
             ui: UiSettings::default(),
             tabs: TabsSettings::default(),
+            lsp: LspSettings::default(),
             indent,
         }
     }
@@ -325,6 +345,14 @@ zoom = 0
 # de fines barres qui affichent le leur au survol).
 # ctrl-tab / ctrl-shift-tab passent d'un fichier à l'autre dans tous les modes.
 mode = "normal"
+
+[lsp]
+# Serveurs de langage (autocomplétion, erreurs) : "always" les installe tout
+# seuls au premier fichier de leur langage (sans sudo, dans le dossier de
+# données de Feather), "ask" seulement quand tu le demandes (palette :
+# « Installer un serveur de langage », ou Réglages → Serveurs de langage),
+# "never" jamais.
+auto_install = "always"
 
 # Indentation par langage : { tabs = 4 } ou { spaces = 4 }.
 # "default" vaut pour tous les langages sans ligne à eux.

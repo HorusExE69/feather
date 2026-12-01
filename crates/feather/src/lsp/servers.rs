@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use super::install::{self, Recipe};
+
 pub struct ServerSpec {
     pub name: &'static str,
     /// The program, looked for in Feather's servers folder, then the PATH.
@@ -11,6 +13,10 @@ pub struct ServerSpec {
     pub languages: &'static [&'static str],
     /// Characters after which completion opens by itself (besides letters).
     pub triggers: &'static [char],
+    /// How Feather installs it.
+    pub recipe: Recipe,
+    /// What installing it downloads (and takes), roughly.
+    pub size: &'static str,
 }
 
 pub const SERVERS: &[ServerSpec] = &[
@@ -22,6 +28,9 @@ pub const SERVERS: &[ServerSpec] = &[
         args: &["--background-index=false", "--header-insertion=never"],
         languages: &["c", "cpp"],
         triggers: &['.', '>', ':', '"', '<', '/'],
+        recipe: Recipe::GitHub { repo: "clangd/clangd", prefix: "clangd-", program: "clangd" },
+        // Measured with clangd 23.1.0: a 118 MB archive, 225 MB unpacked.
+        size: "120 Mo, 225 Mo installé",
     },
     ServerSpec {
         name: "basedpyright",
@@ -29,6 +38,9 @@ pub const SERVERS: &[ServerSpec] = &[
         args: &["--stdio"],
         languages: &["python"],
         triggers: &['.'],
+        // From PyPI, which brings its own Node (the 42 machines' is too old).
+        recipe: Recipe::Pip { package: "basedpyright" },
+        size: "≈ 50 Mo",
     },
     ServerSpec {
         name: "bash-language-server",
@@ -36,6 +48,8 @@ pub const SERVERS: &[ServerSpec] = &[
         args: &["start"],
         languages: &["bash"],
         triggers: &['$', '-'],
+        recipe: Recipe::Npm { package: "bash-language-server" },
+        size: "≈ 10 Mo",
     },
 ];
 
@@ -62,10 +76,18 @@ pub fn servers_dir() -> Option<PathBuf> {
     dirs::data_local_dir().map(|d| d.join("feather").join("servers"))
 }
 
-/// The program of a server: Feather's own copy first, then the PATH.
-pub fn find_command(command: &str) -> Option<PathBuf> {
-    let own = servers_dir().map(|d| d.join("bin").join(command));
-    own.into_iter().chain(path_candidates(command)).find(|p| is_executable(p))
+pub fn spec_by_name(name: &str) -> Option<&'static ServerSpec> {
+    SERVERS.iter().find(|s| s.name == name)
+}
+
+/// The program of a server: the copy Feather installed, one put in its
+/// `bin/` folder by hand, then the PATH.
+pub fn find_command_in(servers: Option<&Path>, spec: &ServerSpec) -> Option<PathBuf> {
+    if let Some(installed) = servers.and_then(|dir| install::installed(dir, spec)) {
+        return Some(installed.command);
+    }
+    let own = servers.map(|d| d.join("bin").join(spec.command));
+    own.into_iter().chain(path_candidates(spec.command)).find(|p| is_executable(p))
 }
 
 fn path_candidates(command: &str) -> Vec<PathBuf> {

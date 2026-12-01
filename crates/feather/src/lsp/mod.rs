@@ -8,6 +8,7 @@
 //! editor draws the rest (completion menu, hover, underlined errors); this
 //! module answers its questions by asking the server.
 
+pub mod install;
 pub mod rpc;
 pub mod servers;
 
@@ -18,7 +19,7 @@ use std::{
     rc::Rc,
     str::FromStr as _,
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Result, anyhow};
@@ -41,6 +42,7 @@ use self::{
     rpc::{Incoming, Rpc},
     servers::ServerSpec,
 };
+use crate::config::{AutoInstall, Settings};
 
 /// The running servers, by server name and project folder.
 #[derive(Default)]
@@ -48,9 +50,28 @@ struct Servers {
     running: HashMap<(&'static str, PathBuf), Entity<Server>>,
     /// Servers already reported missing, to say it once.
     reported: HashSet<&'static str>,
+    /// Editors waiting for their server to be installed.
+    waiting: HashMap<&'static str, Vec<Waiting>>,
+    /// Installs under way or just finished.
+    installs: HashMap<&'static str, InstallState>,
 }
 
 impl Global for Servers {}
+
+struct Waiting {
+    state: WeakEntity<EditorState>,
+    path: PathBuf,
+    language: &'static str,
+    root: PathBuf,
+    show_document: ShowDocumentHandler,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum InstallState {
+    Running,
+    Done { version: String, at: Instant },
+    Failed { error: String, at: Instant },
+}
 
 /// Where to look for server programs instead of Feather's servers folder
 /// and the PATH (the tests' fake servers).
@@ -63,6 +84,8 @@ impl Global for ServersDir {}
 pub enum Attached {
     /// The file has a server (starting or running).
     Yes,
+    /// Its server is being installed; the file gets it when done.
+    Installing(&'static str),
     /// Its server is not installed; said once per server.
     Missing(&'static str),
     /// No server for this file (a language without one, an untitled file),
@@ -72,7 +95,8 @@ pub enum Attached {
 
 /// Gives an editor its language server: the document is opened in it, and
 /// the editor's completion, hover and definition ask it. `show_document`
-/// opens another file (go to definition into a header).
+/// opens another file (go to definition into a header). A missing server
+/// is installed first, as `[lsp] auto_install` says.
 pub fn attach(
     state: &Entity<EditorState>,
     path: Option<&Path>,
@@ -82,14 +106,25 @@ pub fn attach(
     cx: &mut App,
 ) -> Attached {
     let (Some(spec), Some(path)) = (servers::spec_for(language), path) else { return Attached::No };
+    let Some(language) = spec.languages.iter().copied().find(|l| *l == language) else { return Attached::No };
     let Some(uri) = path_to_uri(path) else { return Attached::No };
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    let server = match server_for(spec, &root, cx) {
-        Some(server) => server,
-        None => {
-            let servers = cx.default_global::<Servers>();
-            return if servers.reported.insert(spec.name) { Attached::Missing(spec.name) } else { Attached::No };
-        }
+    let Some(server) = server_for(spec, &root, cx) else {
+        let waiting = Waiting { state: state.downgrade(), path: path.to_path_buf(), language, root, show_document };
+        let servers = cx.default_global::<Servers>();
+        servers.waiting.entry(spec.name).or_default().push(waiting);
+        let state = servers.installs.get(spec.name).cloned();
+        // Tests install nothing: their servers are fakes, or none.
+        let auto = !cfg!(test) && cx.global::<Settings>().lsp.auto_install == AutoInstall::Always;
+        return match state {
+            Some(InstallState::Running) => Attached::Installing(spec.name),
+            Some(InstallState::Failed { .. }) => report_missing(spec, cx),
+            _ if auto => {
+                start_install(spec, cx);
+                Attached::Installing(spec.name)
+            }
+            _ => report_missing(spec, cx),
+        };
     };
     let key = uri.as_str().to_string();
     server.update(cx, |server, cx| server.register(key.clone(), uri, state, servers::language_id(language), cx));
@@ -104,6 +139,19 @@ pub fn attach(
     Attached::Yes
 }
 
+fn report_missing(spec: &'static ServerSpec, cx: &mut App) -> Attached {
+    if cx.default_global::<Servers>().reported.insert(spec.name) { Attached::Missing(spec.name) } else { Attached::No }
+}
+
+/// The servers folder in use: none in tests unless they set one.
+fn servers_folder(cx: &App) -> Option<PathBuf> {
+    match cx.try_global::<ServersDir>() {
+        Some(dir) => Some(dir.0.clone()),
+        None if cfg!(test) => None,
+        None => servers::servers_dir(),
+    }
+}
+
 /// The project's server for `spec`, started if needed; `None` when its
 /// program is not installed.
 fn server_for(spec: &'static ServerSpec, root: &Path, cx: &mut App) -> Option<Entity<Server>> {
@@ -113,13 +161,115 @@ fn server_for(spec: &'static ServerSpec, root: &Path, cx: &mut App) -> Option<En
             return Some(server);
         }
     }
-    let command = match cx.try_global::<ServersDir>() {
-        Some(dir) => Some(dir.0.join("bin").join(spec.command)).filter(|p| p.is_file())?,
-        None => servers::find_command(spec.command)?,
-    };
+    let folder = servers_folder(cx);
+    // Tests look at their own folder only, never at the PATH.
+    if cfg!(test) && folder.is_none() {
+        return None;
+    }
+    let command = servers::find_command_in(folder.as_deref(), spec)?;
     let server = cx.new(|cx| Server::start(spec, &command, root, cx));
     cx.default_global::<Servers>().running.insert(key, server.clone());
     Some(server)
+}
+
+/// Installs (or updates) a server in the background; the files waiting for
+/// it get it when done.
+pub fn install_server(name: &str, cx: &mut App) {
+    if let Some(spec) = servers::spec_by_name(name) {
+        start_install(spec, cx);
+    }
+}
+
+fn start_install(spec: &'static ServerSpec, cx: &mut App) {
+    let Some(folder) = servers_folder(cx) else { return };
+    let servers = cx.default_global::<Servers>();
+    if servers.installs.get(spec.name) == Some(&InstallState::Running) {
+        return;
+    }
+    servers.installs.insert(spec.name, InstallState::Running);
+    cx.refresh_windows();
+    let installing = cx.background_spawn(async move { install::install(&folder, spec) });
+    cx.spawn(async move |cx| {
+        let result = installing.await;
+        cx.update(|cx| finish_install(spec, result, cx));
+        // The status bar's word goes after a while.
+        cx.background_executor().timer(Duration::from_secs(21)).await;
+        cx.update(|cx| cx.refresh_windows());
+    })
+    .detach();
+}
+
+pub(crate) fn finish_install(spec: &'static ServerSpec, result: Result<install::Installed, String>, cx: &mut App) {
+    let servers = cx.default_global::<Servers>();
+    let state = match result {
+        Ok(installed) => InstallState::Done { version: installed.version, at: Instant::now() },
+        Err(error) => InstallState::Failed { error, at: Instant::now() },
+    };
+    let done = matches!(state, InstallState::Done { .. });
+    servers.installs.insert(spec.name, state);
+    // A new version: the running ones restart with it on the next file.
+    servers.running.retain(|(name, _), _| *name != spec.name);
+    let waiting = if done { servers.waiting.remove(spec.name).unwrap_or_default() } else { Vec::new() };
+    if done {
+        servers.reported.remove(spec.name);
+    }
+    for file in waiting {
+        if let Some(state) = file.state.upgrade() {
+            attach(&state, Some(&file.path), file.language, &file.root, file.show_document, cx);
+        }
+    }
+    cx.refresh_windows();
+}
+
+/// Removes Feather's copy of a server, stopping it first.
+pub fn remove_server(name: &str, cx: &mut App) -> Result<(), String> {
+    let spec = servers::spec_by_name(name).ok_or("serveur inconnu")?;
+    let folder = servers_folder(cx).ok_or("pas de dossier de serveurs")?;
+    let servers = cx.default_global::<Servers>();
+    servers.running.retain(|(name, _), _| *name != spec.name);
+    servers.installs.remove(spec.name);
+    install::remove(&folder, spec)
+}
+
+/// What the status bar says about installs: (text, is it an error).
+pub fn install_status(cx: &App) -> Option<(SharedString, bool)> {
+    let servers = cx.try_global::<Servers>()?;
+    servers.installs.iter().find_map(|(name, state)| match state {
+        InstallState::Running => {
+            let size = servers::spec_by_name(name).map(|s| s.size).unwrap_or("");
+            Some((format!("Installation de {name} ({size})…").into(), false))
+        }
+        InstallState::Done { version, at } if at.elapsed() < Duration::from_secs(6) => {
+            Some((format!("{name} {version} installé").trim().to_string().into(), false))
+        }
+        InstallState::Failed { error, at } if at.elapsed() < Duration::from_secs(20) => {
+            Some((format!("Installation de {name} impossible : {error}").into(), true))
+        }
+        _ => None,
+    })
+}
+
+/// Each known server and where it stands, for the settings page.
+pub fn server_rows(cx: &App) -> Vec<(&'static ServerSpec, String)> {
+    let folder = servers_folder(cx);
+    let installs = cx.try_global::<Servers>().map(|s| s.installs.clone()).unwrap_or_default();
+    servers::SERVERS
+        .iter()
+        .map(|spec| {
+            let status = match installs.get(spec.name) {
+                Some(InstallState::Running) => "installation…".to_string(),
+                _ => match folder.as_deref().and_then(|dir| install::installed(dir, spec)) {
+                    Some(installed) if installed.version.is_empty() => "installé par Feather".to_string(),
+                    Some(installed) => format!("installé par Feather ({})", installed.version),
+                    None if !cfg!(test) && servers::find_command_in(None, spec).is_some() => {
+                        "trouvé sur le système".to_string()
+                    }
+                    None => "pas installé".to_string(),
+                },
+            };
+            (spec, status)
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq)]

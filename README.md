@@ -2,7 +2,7 @@
 
 Un éditeur de code rapide, minimaliste et entièrement personnalisable, pour Linux, macOS et Windows.
 
-> **État : étape 3 sur 6 en cours (LSP : le client est fait, l'installation automatique des serveurs arrive).** Feather contient un explorateur de fichiers, un éditeur en onglets avec coloration (C, C++, Python, Rust, shell, Makefile, Markdown, TOML) et sauvegarde automatique, un terminal, des panneaux déplaçables, le split, une palette de commandes, des réglages modifiables depuis l'interface, des presets et la reprise de session. La conception complète et la feuille de route sont dans [docs/DESIGN.md](docs/DESIGN.md).
+> **État : étape 3 sur 6 en cours (LSP fait, avec l'installation automatique des serveurs ; restent les flèches d'erreurs).** Feather contient un explorateur de fichiers, un éditeur en onglets avec coloration (C, C++, Python, Rust, shell, Makefile, Markdown, TOML) et sauvegarde automatique, un terminal, des panneaux déplaçables, le split, une palette de commandes, des réglages modifiables depuis l'interface, des presets et la reprise de session. La conception complète et la feuille de route sont dans [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Essayer le prototype
 
@@ -60,7 +60,7 @@ Feather parle aux serveurs de langage : erreurs soulignées en direct, autocompl
 | Python | `basedpyright-langserver` |
 | Shell | `bash-language-server` |
 
-L'installation automatique arrive ; en attendant, Feather prend le programme dans `~/.local/share/feather/servers/bin/` ou dans le `PATH`. S'il manque, la barre d'état le dit une fois. Pour clangd, sans `compile_commands.json`, Feather ajoute `-Wall -Wextra` et les dossiers `include/`, `includes/`, `inc/` du projet (aussi un niveau plus bas, comme `libft/includes`) ; il n'écrit pas d'index dans le projet et n'ajoute jamais d'`#include` tout seul. La sortie d'erreur de chaque serveur va dans `~/.local/state/feather/logs/`.
+**Les serveurs s'installent tout seuls, sans sudo**, au premier fichier de leur langage : la barre d'état affiche « Installation de clangd… », puis le fichier en cours reçoit son serveur sans rien rouvrir. Ils vont dans `~/.local/share/feather/servers/` (clangd : 120 Mo téléchargés depuis ses versions GitHub, 225 Mo installés ; basedpyright : par pip, dans un environnement Python à lui, avec son propre Node ; bash-language-server : par npm, il faut Node 18 ou plus, or les postes 42 ont Node 12). Réglages → Serveurs de langage les installe, met à jour ou supprime, et `[lsp] auto_install` choisit : `"always"` (par défaut), `"ask"` (seulement quand tu le demandes : palette → « Installer un serveur de langage ») ou `"never"`. Un serveur déjà présent sur le système (dans le `PATH`) sert aussi. Feather télécharge avec le `curl` du système et décompresse avec `unzip` (`tar` sous Windows). Pour clangd, sans `compile_commands.json`, Feather ajoute `-Wall -Wextra` et les dossiers `include/`, `includes/`, `inc/` du projet (aussi un niveau plus bas, comme `libft/includes`) ; il n'écrit pas d'index dans le projet et n'ajoute jamais d'`#include` tout seul. La sortie d'erreur de chaque serveur va dans `~/.local/state/feather/logs/`.
 
 ## Personnaliser
 

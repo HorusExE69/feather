@@ -229,6 +229,80 @@ fn indentation_page() -> SettingPage {
 }
 
 /// One row per action: its name, its keys, "Modifier" and "Défaut".
+/// The language servers: installing, updating, removing; whether they
+/// install by themselves.
+fn servers_page(this: WeakEntity<SettingsPanel>) -> SettingPage {
+    let auto = SettingField::dropdown(
+        vec![
+            ("always".into(), "Tout seul, au premier fichier".into()),
+            ("ask".into(), "Quand je le demande".into()),
+            ("never".into(), "Jamais".into()),
+        ],
+        |cx| {
+            match settings(cx).lsp.auto_install {
+                config::AutoInstall::Always => "always",
+                config::AutoInstall::Ask => "ask",
+                config::AutoInstall::Never => "never",
+            }
+            .into()
+        },
+        |value: SharedString, cx| set(&["lsp", "auto_install"], toml_edit::value(value.as_ref()), cx),
+    );
+    let mut group = SettingGroup::new().item(SettingItem::new("Installation", auto).description(
+        "Sans sudo, dans le dossier de données de Feather. Les serveurs trouvés sur le système servent aussi.",
+    ));
+    for spec in crate::lsp::servers::SERVERS {
+        let this = this.clone();
+        group = group.item(SettingItem::render(move |_, _, cx| {
+            let muted = cx.theme().muted_foreground;
+            let status = crate::lsp::server_rows(cx)
+                .into_iter()
+                .find(|(s, _)| s.name == spec.name)
+                .map(|(_, status)| status)
+                .unwrap_or_default();
+            let installed = status.starts_with("installé par Feather");
+            let running = status == "installation…";
+            let languages = spec.languages.join(", ");
+            let (install_this, remove_this) = (this.clone(), this.clone());
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap_3()
+                .py_1()
+                .child(
+                    div()
+                        .flex_1()
+                        .child(spec.name)
+                        .child(div().text_sm().text_color(muted).child(format!("{languages} · {status}"))),
+                )
+                .children((!running).then(|| {
+                    Button::new(SharedString::from(format!("install-{}", spec.name)))
+                        .label(if installed { "Mettre à jour".to_string() } else { format!("Installer ({})", spec.size) })
+                        .small()
+                        .ghost()
+                        .on_click(move |_, _, cx| {
+                            crate::lsp::install_server(spec.name, cx);
+                            install_this.update(cx, |_, cx| cx.notify()).ok();
+                        })
+                }))
+                .children((installed && !running).then(|| {
+                    Button::new(SharedString::from(format!("remove-{}", spec.name)))
+                        .label("Supprimer")
+                        .small()
+                        .ghost()
+                        .on_click(move |_, _, cx| {
+                            if let Err(e) = crate::lsp::remove_server(spec.name, cx) {
+                                cx.global_mut::<ConfigErrors>().settings = Some(format!("{} : {e}", spec.name));
+                            }
+                            remove_this.update(cx, |_, cx| cx.notify()).ok();
+                        })
+                }))
+        }));
+    }
+    SettingPage::new("Serveurs de langage").group(group)
+}
+
 fn shortcuts_page(this: WeakEntity<SettingsPanel>, recording: Option<SharedString>, cx: &App) -> SettingPage {
     let mut group = SettingGroup::new();
     for command in Workspace::shortcut_commands() {
@@ -326,7 +400,8 @@ impl Render for SettingsPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity().downgrade();
         let recording = self.recording.as_ref().map(|(a, _)| a.clone());
-        let mut pages = vec![appearance_page(cx), editor_page(), terminal_page(), indentation_page()];
+        let mut pages =
+            vec![appearance_page(cx), editor_page(), terminal_page(), indentation_page(), servers_page(this.clone())];
         // With a preset (feather --speed), say where the changes go.
         if let Some(name) = config::active_preset(cx) {
             let note: SharedString =

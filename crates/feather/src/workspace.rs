@@ -68,6 +68,7 @@ actions!(
         FocusGroup4,
         CreatePreset,
         OpenPreset,
+        InstallLanguageServer,
     ]
 );
 
@@ -114,6 +115,7 @@ fn window_state(window: &Window) -> session::WindowState {
 enum Question {
     NewPreset,
     OpenPreset,
+    InstallServer,
 }
 
 pub fn init(cx: &mut App) {
@@ -694,6 +696,7 @@ impl Workspace {
             cx.try_global::<config::ConfigErrors>().and_then(|e| e.first()).map(|e| e.to_string().into());
         let notice = self.notice.as_ref().filter(|(_, until)| Instant::now() < *until).map(|(text, _)| text.clone());
         let preset: Option<SharedString> = config::active_preset(cx).map(|name| format!("preset {name}").into());
+        let install = lsp::install_status(cx);
         let primary = theme.primary;
         let editor = self.active_editor.as_ref().filter(|e| self.is_in_dock(e, cx));
         let (indent, language, position) = match editor {
@@ -728,7 +731,11 @@ impl Workspace {
             })).children(config_error.map(|e| {
                 // A mistake in settings.toml or keymap.toml, until it is fixed.
                 div().ml_3().text_color(danger).overflow_hidden().whitespace_nowrap().child(e)
-            })).children(notice.map(|n| div().ml_3().overflow_hidden().whitespace_nowrap().child(n))))
+            })).children(notice.map(|n| div().ml_3().overflow_hidden().whitespace_nowrap().child(n)))
+            .children(install.map(|(text, error)| {
+                // A language server being installed, or how it went.
+                div().ml_3().overflow_hidden().whitespace_nowrap().when(error, |d| d.text_color(danger)).child(text)
+            })))
             .child(div().flex().items_center().gap_4().children(indent).children(language).children(position))
     }
 
@@ -785,7 +792,11 @@ impl Workspace {
         });
         let attached = lsp::attach(&state, path.as_deref(), language, &self.project_dir, show_document, cx);
         if let lsp::Attached::Missing(server) = attached {
-            self.show_notice(format!("{server} n'est pas installé : pas d'autocomplétion ni d'erreurs pour ce langage"), cx);
+            let how = match cx.global::<config::Settings>().lsp.auto_install {
+                config::AutoInstall::Never => "",
+                _ => " (palette : « Installer un serveur de langage »)",
+            };
+            self.show_notice(format!("{server} n'est pas installé : pas d'autocomplétion ni d'erreurs{how}"), cx);
         }
     }
 
@@ -874,6 +885,11 @@ impl Workspace {
                 Some("Créer le preset « {} »"),
             ),
             Question::OpenPreset => ("Ouvrir un preset", presets, None),
+            Question::InstallServer => (
+                "Installer (ou mettre à jour) un serveur de langage",
+                lsp::servers::SERVERS.iter().map(|s| s.name.to_string()).collect(),
+                None,
+            ),
         };
         let return_focus = window.focused(cx);
         let palette = Palette::ask(prompt, options, free, window, cx);
@@ -1296,6 +1312,7 @@ impl Workspace {
             c("Ouvrir settings.toml", Box::new(OpenSettingsFile)),
             c("Ouvrir les raccourcis (keymap.toml)", Box::new(OpenKeymap)),
             c("Créer un preset", Box::new(CreatePreset)),
+            c("Installer un serveur de langage", Box::new(InstallLanguageServer)),
             c("Ouvrir un preset", Box::new(OpenPreset)),
             c("Fichier suivant", Box::new(NextTab)),
             c("Fichier précédent", Box::new(PreviousTab)),
@@ -1337,6 +1354,7 @@ impl Workspace {
                     Ok(path) => self.open_file(path, window, cx),
                     Err(e) => self.show_notice(e, cx),
                 },
+                Some(Question::InstallServer) => lsp::install_server(answer, cx),
                 Some(Question::OpenPreset) => {
                     if let Some(dir) = config::loaded_dir(cx) {
                         self.open_file(config::preset_path(&dir, answer), window, cx)
@@ -1451,6 +1469,9 @@ impl Render for Workspace {
                 this.ask(Question::NewPreset, window, cx)
             }))
             .on_action(cx.listener(|this, _: &OpenPreset, window, cx| this.ask(Question::OpenPreset, window, cx)))
+            .on_action(cx.listener(|this, _: &InstallLanguageServer, window, cx| {
+                this.ask(Question::InstallServer, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &OpenBeside, window, cx| {
                 this.open_split_palette(Placement::Right, window, cx)
             }))
@@ -2576,6 +2597,40 @@ while True:
             lsp_types::CompletionResponse::List(list) => list.items.into_iter().map(|i| i.label).collect(),
         };
         assert_eq!(labels, ["ft_strlen", "ft_strdup"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn a_file_opened_before_its_server_is_installed_gets_it_after(cx: &mut TestAppContext) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = project("lsp-install");
+        let servers = dir.join("servers");
+        std::fs::create_dir_all(servers.join("bin")).unwrap();
+        std::fs::write(dir.join("src/main.c"), "int main(void)\n{\n\toops;\n}\n").unwrap();
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.executor().allow_parking();
+        cx.update(|_, cx| cx.set_global(crate::lsp::ServersDir(servers.clone())));
+
+        // No clangd yet: the file waits, and the status bar says so.
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("src/main.c"), window, cx)));
+        let notice = cx.update(|_, cx| workspace.read(cx).notice.as_ref().map(|(n, _)| n.to_string()));
+        assert!(notice.is_some_and(|n| n.contains("clangd n'est pas installé")));
+
+        // The install ends (here, the fake server put in place by hand).
+        let fake = servers.join("bin/clangd");
+        std::fs::write(&fake, FAKE_SERVER).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let spec = crate::lsp::servers::spec_for("c").unwrap();
+        let installed = crate::lsp::install::Installed { command: fake, version: "test".into() };
+        cx.update(|_, cx| crate::lsp::finish_install(spec, Ok(installed), cx));
+
+        let state = cx.update(|_, cx| {
+            workspace.read(cx).editor_of_path(&dir.join("src/main.c"), cx).unwrap().read(cx).state.clone()
+        });
+        wait_until(cx, |cx| cx.update(|_, cx| state.read(cx).diagnostics().is_some_and(|d| d.len() == 1)));
+        let status = cx.update(|_, cx| crate::lsp::install_status(cx)).unwrap();
+        assert_eq!(status, ("clangd test installé".into(), false));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
