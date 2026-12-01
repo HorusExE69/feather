@@ -100,7 +100,7 @@ Chaque serveur installable est décrit par une recette `github`, `npm` ou `pip`.
 
 **Thèmes (faits) :** `themes/*.toml` utilise le format de thème de gpui-kit (`ThemeConfig`) écrit en TOML, toutes les clés facultatives : couleurs de l'interface (`[colors]`), de l'éditeur et de la syntaxe (`[highlight]`, `[highlight.syntax]`). `theme = "Nom"` dans `settings.toml` le choisit ; un nom inconnu est signalé et le sombre prend le relais. **Verdant** est livré dans le binaire (et copié dans `themes/` au premier lancement comme exemple) ; un fichier du même nom le remplace. Le dossier est surveillé et rechargé à chaud. Les 16 couleurs ANSI du terminal viennent des couleurs de base du thème (`base.red`, `base.red.light`, …).
 
-Restent pour l'étape 2 :  (`themes/*.toml`), les modes d'onglets, les presets, la disposition et la reprise de session.
+Restent pour l'étape 2 : les modes d'onglets, les presets, la disposition et la reprise de session.
 
 ## Idées ajoutées le 1er décembre 2026
 
