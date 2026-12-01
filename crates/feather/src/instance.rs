@@ -17,6 +17,9 @@ use serde::{Deserialize, Serialize};
 pub struct Request {
     /// Absolute: the running Feather has another current folder.
     pub path: PathBuf,
+    /// `-n`: a new window, even when the folder already has one.
+    #[serde(default)]
+    pub new_window: bool,
 }
 
 /// The socket of this config and preset, in a folder only the user can
@@ -142,7 +145,7 @@ mod tests {
     fn a_second_launch_hands_its_path_to_the_first() {
         let dir = std::env::temp_dir().join(format!("feather-test-instance-{}", std::process::id()));
         let socket = dir.join("test.sock");
-        let request = Request { path: "/home/me/libft".into() };
+        let request = Request { path: "/home/me/libft".into(), new_window: false };
         assert!(!forward(&socket, &request), "nobody listens yet");
 
         let (sent, received) = mpsc::channel();
@@ -159,6 +162,12 @@ mod tests {
         assert!(again.is_some(), "a dead socket is taken over");
         drop(again);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_request_from_an_older_feather_still_reads() {
+        let request: Request = serde_json::from_str(r#"{"path":"/home/me/libft"}"#).unwrap();
+        assert!(!request.new_window);
     }
 
     #[test]

@@ -336,6 +336,11 @@ impl Workspace {
         this
     }
 
+    /// This window saves no session (a second window on a folder).
+    pub fn forget_session(&mut self) {
+        self.session_key = None;
+    }
+
     /// The project folder, canonical.
     pub fn project_root(&self) -> PathBuf {
         self.project_dir.canonicalize().unwrap_or_else(|_| self.project_dir.clone())

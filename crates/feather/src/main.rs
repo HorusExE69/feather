@@ -30,7 +30,7 @@ fn main() {
 
     let config_dir = config::config_dir();
     let presets = config::list_presets(&config_dir);
-    let cli::Args { path, bench, preset } = match cli::parse(std::env::args().skip(1), &presets) {
+    let cli::Args { path, bench, preset, new_window } = match cli::parse(std::env::args().skip(1), &presets) {
         cli::Cli::Run(args) => args,
         cli::Cli::Exit { text, code } => {
             if code == 0 {
@@ -47,7 +47,7 @@ fn main() {
     let socket = if bench { None } else { instance::socket_path(&config_dir, preset.as_deref()) };
     if let Some(socket) = &socket {
         let target = path.clone().unwrap_or_else(|| PathBuf::from("."));
-        let request = instance::Request { path: std::path::absolute(&target).unwrap_or(target) };
+        let request = instance::Request { path: std::path::absolute(&target).unwrap_or(target), new_window };
         if instance::forward(socket, &request) {
             return;
         }
@@ -103,9 +103,19 @@ impl Global for OpenWindows {}
 
 /// Opens a window on a folder (with its last session) or a file.
 fn open_project_window(path: Option<PathBuf>, bench: bool, cx: &mut App) {
+    open_window_on(path, bench, true, cx)
+}
+
+/// Opens a window; `with_session`: restores the folder's session and keeps
+/// it saved.
+fn open_window_on(path: Option<PathBuf>, bench: bool, with_session: bool, cx: &mut App) {
     // A folder's last session (not for a file opened alone, nor --bench).
     let (file, dir) = workspace::project_of(path.clone());
-    let saved = if file.is_none() && !bench { dir.canonicalize().ok().and_then(|d| session::load(&d)) } else { None };
+    let saved = if file.is_none() && !bench && with_session {
+        dir.canonicalize().ok().and_then(|d| session::load(&d))
+    } else {
+        None
+    };
 
     let default = Bounds::centered(None, size(px(1280.), px(800.)), cx);
     // Feather draws its own thin title bar (window buttons included) in place
@@ -121,6 +131,9 @@ fn open_project_window(path: Option<PathBuf>, bench: bool, cx: &mut App) {
     options.window_decorations = Some(WindowDecorations::Client);
     let opened = gpui_kit::open_window(options, cx, move |window, cx| {
         let workspace = cx.new(|cx| workspace::Workspace::new(path, bench, window, cx));
+        if !with_session {
+            workspace.update(cx, |w, _| w.forget_session());
+        }
         if let Some(saved) = saved {
             workspace.update(cx, |w, cx| w.restore(saved, window, cx));
         }
@@ -141,6 +154,13 @@ fn open_request(request: instance::Request, cx: &mut App) {
     let windows = cx.global::<OpenWindows>().0.clone();
     let projects: Vec<(usize, PathBuf)> =
         windows.iter().enumerate().map(|(ix, (_, workspace))| (ix, workspace.read(cx).project_root())).collect();
+    if request.new_window {
+        // A second window on a folder already open starts empty and saves
+        // no session: the first window's stays as it is.
+        let taken = projects.iter().any(|(_, project)| *project == dir);
+        open_window_on(Some(request.path), false, !taken, cx);
+        return;
+    }
     match instance::pick_window(&projects, file.as_deref(), &dir) {
         Some(ix) => {
             let (window, workspace) = windows[ix].clone();

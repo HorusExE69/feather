@@ -10,6 +10,8 @@ pub struct Args {
     pub path: Option<PathBuf>,
     pub bench: bool,
     pub preset: Option<String>,
+    /// A new window even when the folder already has one.
+    pub new_window: bool,
 }
 
 /// What to do: open a window, or print something and exit with a code.
@@ -37,6 +39,7 @@ pub fn parse(args: impl IntoIterator<Item = String>, presets: &[String]) -> Cli 
             }
             "--help" | "-h" => return Cli::Exit { text: usage(presets), code: 0 },
             "--bench" => parsed.bench = true,
+            "--new-window" | "-n" => parsed.new_window = true,
             _ => {
                 let name = arg.trim_start_matches('-');
                 if !arg.starts_with("--") || !presets.iter().any(|p| p == name) {
@@ -57,12 +60,15 @@ pub fn parse(args: impl IntoIterator<Item = String>, presets: &[String]) -> Cli 
 
 fn usage(presets: &[String]) -> String {
     let mut text = String::from(
-        "Usage : feather [--PRESET] [DOSSIER | FICHIER]\n\
+        "Usage : feather [--PRESET] [-n] [DOSSIER | FICHIER]\n\
          \n\
-         Sans chemin, Feather ouvre le dossier courant.\n\
+         Sans chemin, Feather ouvre le dossier courant. Si Feather tourne déjà,\n\
+         il y ouvre le chemin (la fenêtre du dossier passe au premier plan).\n\
          \n\
          Options :\n  \
            --PRESET     les réglages du preset presets/PRESET.toml, par-dessus settings.toml\n  \
+           -n, --new-window\n               \
+                        une nouvelle fenêtre, même si ce dossier est déjà ouvert\n  \
            --bench      mesure les performances (voir docs/DESIGN.md)\n  \
            --version    affiche la version\n  \
            --help       affiche cette aide\n",
@@ -91,7 +97,7 @@ mod tests {
     fn a_preset_is_an_option_of_its_own() {
         assert_eq!(
             run(&["--speed", "my project"]),
-            Cli::Run(Args { path: Some("my project".into()), bench: false, preset: Some("speed".into()) })
+            Cli::Run(Args { path: Some("my project".into()), preset: Some("speed".into()), ..Args::default() })
         );
         assert_eq!(run(&["src/main.c"]), Cli::Run(Args { path: Some("src/main.c".into()), ..Args::default() }));
         assert_eq!(run(&[]), Cli::Run(Args::default()));
@@ -103,6 +109,13 @@ mod tests {
         assert!(text.contains("--fast") && text.contains("--speed") && text.contains("--exam"), "{text}");
         assert!(matches!(run(&["-speed"]), Cli::Exit { code: 2, .. }), "two dashes");
         assert!(matches!(run(&["--speed", "--exam"]), Cli::Exit { code: 2, .. }));
+    }
+
+    #[test]
+    fn dash_n_forces_a_new_window() {
+        for flag in ["-n", "--new-window"] {
+            assert_eq!(run(&[flag, "."]), Cli::Run(Args { path: Some(".".into()), new_window: true, ..Args::default() }));
+        }
     }
 
     #[test]
