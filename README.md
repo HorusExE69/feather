@@ -20,6 +20,7 @@ feather mon-projet/    # un dossier, un fichier, ou rien pour le dossier courant
 | `ctrl-shift-←` `→` `↓` | envoyer le panneau actif (terminal ou fichiers) à gauche, à droite, en bas |
 | `ctrl-shift-↑` | envoyer le panneau actif au centre, en onglet à côté de l'éditeur |
 | `ctrl-shift-v` | coller dans le terminal |
+| `ctrl-tab` / `ctrl-shift-tab` | fichier ouvert suivant / précédent (aussi `ctrl-pagedown` / `ctrl-pageup`) |
 | `ctrl-w` | fermer l'onglet du fichier (enregistré avant fermeture ; dans le terminal, `ctrl-w` reste au shell) |
 | `ctrl-s` | enregistrer (de toute façon, un fichier modifié s'enregistre tout seul une seconde après la dernière frappe) |
 | `ctrl-q` | quitter |
@@ -53,6 +54,8 @@ La page **Réglages** (`ctrl-,`) permet de tout changer sans ouvrir ces fichiers
 
 - **`settings.toml`** : thème (`dark`, `light` ou `system`), police et taille de l'éditeur et du terminal, taille du texte de l'interface, délai de sauvegarde automatique (`0` la désactive), indentation par langage (`python = { spaces = 4 }`, `c = { tabs = 4 }`, `default = …` pour les autres).
 - **`keymap.toml`** : tes raccourcis, par section (`[global]`, `[editor]`, `[terminal]`, `[explorer]`), au format `"touches" = "action"`. `mod` vaut Cmd sur macOS et Ctrl ailleurs ; une action vide (`""`) désactive le raccourci par défaut. Le fichier créé liste en commentaire tous les raccourcis actuels avec le nom de leur action.
+
+**Onglets.** `[tabs] mode` (ou Réglages → Éditeur → Onglets) : `"normal"`, un onglet par fichier ; `"preview"`, comme VSCode, un clic simple dans l'explorateur ouvre un aperçu (titre en italique) remplacé par le suivant, jusqu'à ce que tu modifies le fichier, que tu double-cliques dessus ou que tu l'ouvres avec `Entrée` ; `"collapsed"`, pas de barre d'onglets au-dessus du code, mais une fine bande sur le côté qui s'ouvre au survol (clic pour aller au fichier, `×` pour le fermer) et s'affiche un instant quand tu changes de fichier avec `ctrl-tab`.
 
 **Thèmes.** `theme` vaut `"dark"`, `"light"`, `"system"` ou le nom d'un thème. **Verdant** est fourni (palette sakura, menthe, lavande sur fond prune). Tes thèmes vont dans le dossier `themes/` de la config, au format TOML ; ils sont rechargés dès que tu les enregistres. Au premier lancement, `themes/verdant.toml` y est copié pour servir d'exemple : copie-le, change `name` et les couleurs. Chaque clé est facultative, une couleur absente garde celle du thème sombre ou clair par défaut. Le terminal prend ses couleurs dans le thème.
 

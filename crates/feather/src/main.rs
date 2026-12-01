@@ -12,6 +12,7 @@ mod fuzzy;
 mod palette;
 mod perf;
 mod settings_page;
+mod skin;
 mod terminal;
 mod workspace;
 

@@ -32,9 +32,10 @@ pub fn init(cx: &mut App) {
     ]);
 }
 
-/// Sent to the workspace when a file should open in the editor.
+/// Sent to the workspace when a file should open in the editor. `preview`:
+/// a single click (in preview mode, a tab replaced by the next preview).
 pub enum ExplorerEvent {
-    OpenFile(PathBuf),
+    OpenFile { path: PathBuf, preview: bool },
 }
 
 struct Row {
@@ -56,11 +57,11 @@ pub struct ExplorerPanel {
 
 const ROW_HEIGHT: f32 = 24.;
 /// File type icons are Nerd Font glyphs (the same family as the code).
-const ICON_FONT: &str = "JetBrainsMono Nerd Font";
+pub const ICON_FONT: &str = "JetBrainsMono Nerd Font";
 
 /// The Nerd Font glyph and color for a file or folder; `None` means the
 /// theme's muted color.
-fn file_icon(name: &str, is_dir: bool, expanded: bool) -> (char, Option<u32>) {
+pub fn file_icon(name: &str, is_dir: bool, expanded: bool) -> (char, Option<u32>) {
     if is_dir {
         return (if expanded { '\u{e5fe}' } else { '\u{e5ff}' }, Some(0x6f9fd8));
     }
@@ -176,8 +177,12 @@ impl ExplorerPanel {
         }
     }
 
-    /// A folder toggles, a file opens.
+    /// A folder toggles, a file opens (for good, unless `preview`).
     fn activate(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.activate_as(ix, false, cx)
+    }
+
+    fn activate_as(&mut self, ix: usize, preview: bool, cx: &mut Context<Self>) {
         let Some(row) = self.rows.get(ix) else { return };
         self.selected = ix;
         if row.is_dir {
@@ -187,7 +192,7 @@ impl ExplorerPanel {
             }
             self.rebuild();
         } else {
-            cx.emit(ExplorerEvent::OpenFile(row.path.clone()));
+            cx.emit(ExplorerEvent::OpenFile { path: row.path.clone(), preview });
         }
         cx.notify();
     }
@@ -256,9 +261,18 @@ impl ExplorerPanel {
             .child(chevron)
             .child(icon)
             .child(row.name.clone())
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.focus_handle.focus(window, cx);
-                this.activate(ix, cx);
+                // A double click opens a file for good, a single one previews it.
+                let clicks = match event {
+                    ClickEvent::Mouse(e) => e.up.click_count,
+                    _ => 1,
+                };
+                let is_dir = this.rows.get(ix).is_some_and(|r| r.is_dir);
+                if clicks >= 2 && is_dir {
+                    return; // the first click already toggled the folder
+                }
+                this.activate_as(ix, clicks < 2, cx);
             }))
     }
 }

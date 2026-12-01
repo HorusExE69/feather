@@ -136,8 +136,27 @@ fn editor_page() -> SettingPage {
         |cx| settings(cx).editor.autosave_delay_ms.max(100) as f64,
         |value, cx| set(&["editor", "autosave_delay_ms"], toml_edit::value(value as i64), cx),
     );
+    let tabs = SettingField::dropdown(
+        vec![
+            ("normal".into(), "Un onglet par fichier".into()),
+            ("preview".into(), "Aperçu (comme VSCode)".into()),
+            ("collapsed".into(), "Repliés sur le côté".into()),
+        ],
+        |cx| {
+            match settings(cx).tabs.mode {
+                config::TabMode::Normal => "normal",
+                config::TabMode::Preview => "preview",
+                config::TabMode::Collapsed => "collapsed",
+            }
+            .into()
+        },
+        |value: SharedString, cx| set(&["tabs", "mode"], toml_edit::value(value.as_ref()), cx),
+    );
     SettingPage::new("Éditeur").group(
         SettingGroup::new()
+            .item(SettingItem::new("Onglets", tabs).description(
+                "Aperçu : un clic simple ouvre un aperçu remplacé par le suivant. Repliés : une bande sur le côté, au survol.",
+            ))
             .item(SettingItem::new("Police", font_family(&["editor", "font_family"], |s| &s.editor.font_family)))
             .item(SettingItem::new("Taille", size))
             .item(SettingItem::new("Sauvegarde automatique", autosave).description("Enregistre tout seul après la dernière frappe."))

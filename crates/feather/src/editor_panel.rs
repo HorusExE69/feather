@@ -17,6 +17,7 @@ use gpui_kit::{
         dock::{BasePanel, Panel, PanelEvent},
         input::{Editor, EditorState, GutterStyle, InputEvent},
     },
+    prelude::FluentBuilder as _,
     *,
 };
 
@@ -61,6 +62,8 @@ pub struct EditorPanel {
     path: Option<PathBuf>,
     name: SharedString,
     language: &'static str,
+    /// An italic preview tab, replaced by the next preview (preview mode).
+    preview: bool,
     dirty: bool,
     autosave: Option<Task<()>>,
     /// Left edge of this panel on screen, from the last frame: the editor's
@@ -126,6 +129,7 @@ impl EditorPanel {
                 path,
                 name: name.into(),
                 language,
+                preview: false,
                 dirty: false,
                 autosave: None,
                 left_edge: Rc::default(),
@@ -140,6 +144,18 @@ impl EditorPanel {
 
     pub fn is_dirty(&self) -> bool {
         self.dirty
+    }
+
+    pub fn is_preview(&self) -> bool {
+        self.preview
+    }
+
+    /// Preview or for good; editing a preview makes it permanent.
+    pub fn set_preview(&mut self, preview: bool, cx: &mut Context<Self>) {
+        if self.preview != preview {
+            self.preview = preview;
+            cx.notify();
+        }
     }
 
     /// True for an untitled editor nobody typed in: opening a file replaces it.
@@ -191,6 +207,7 @@ impl EditorPanel {
     }
 
     fn changed(&mut self, cx: &mut Context<Self>) {
+        self.preview = false;
         self.dirty = true;
         cx.notify();
         // settings.toml's editor.autosave_delay_ms; 0 means no autosave.
@@ -285,7 +302,8 @@ impl Panel for EditorPanel {
     }
 
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        self.tab_label()
+        // A preview tab is in italics, like in VSCode.
+        div().when(self.preview, |d| d.italic()).child(self.tab_label())
     }
 
     fn inner_padding(&self, _: &App) -> bool {

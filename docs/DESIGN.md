@@ -100,7 +100,9 @@ Chaque serveur installable est décrit par une recette `github`, `npm` ou `pip`.
 
 **Thèmes (faits) :** `themes/*.toml` utilise le format de thème de gpui-kit (`ThemeConfig`) écrit en TOML, toutes les clés facultatives : couleurs de l'interface (`[colors]`), de l'éditeur et de la syntaxe (`[highlight]`, `[highlight.syntax]`). `theme = "Nom"` dans `settings.toml` le choisit ; un nom inconnu est signalé et le sombre prend le relais. **Verdant** est livré dans le binaire (et copié dans `themes/` au premier lancement comme exemple) ; un fichier du même nom le remplace. Le dossier est surveillé et rechargé à chaud. Les 16 couleurs ANSI du terminal viennent des couleurs de base du thème (`base.red`, `base.red.light`, …).
 
-Restent pour l'étape 2 : les modes d'onglets, les presets, la disposition et la reprise de session.
+**Modes d'onglets (faits) :** `[tabs] mode` = `normal`, `preview` (un clic simple ouvre un aperçu en italique, remplacé par le suivant ; double-clic, `Entrée`, `mod-p` ou une modification l'épinglent ; quitter ce mode épingle tous les aperçus) ou `collapsed` (notre habillage, `src/skin.rs`, enveloppe celui de gpui-kit et masque la barre d'onglets des groupes de code ; une bande à droite du code liste les fichiers, s'ouvre au survol et un instant après `mod-tab`). `mod-tab` / `mod-shift-tab` (et `mod-pagedown` / `mod-pageup`) parcourent les fichiers ouverts dans tous les modes.
+
+Restent pour l'étape 2 : les presets, la disposition et la reprise de session, `feather .` en instance unique.
 
 ## Idées ajoutées le 1er décembre 2026
 

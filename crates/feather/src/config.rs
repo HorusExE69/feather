@@ -68,6 +68,26 @@ pub struct UiSettings {
     pub zoom: i32,
 }
 
+/// How open files are shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TabMode {
+    /// A tab per file.
+    #[default]
+    Normal,
+    /// Like VSCode: a single click opens a preview tab (italic), replaced by
+    /// the next preview until the file is edited or opened for good.
+    Preview,
+    /// No tab bar over the code: a strip on the side, opened on hover.
+    Collapsed,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct TabsSettings {
+    pub mode: TabMode,
+}
+
 /// `{ tabs = 4 }` or `{ spaces = 4 }`.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -95,6 +115,7 @@ pub struct Settings {
     pub editor: EditorSettings,
     pub terminal: TerminalSettings,
     pub ui: UiSettings,
+    pub tabs: TabsSettings,
     /// By language name ("c", "python"...), plus "default" for the others.
     pub indent: BTreeMap<String, Indent>,
 }
@@ -109,6 +130,7 @@ impl Default for Settings {
             editor: EditorSettings::default(),
             terminal: TerminalSettings::default(),
             ui: UiSettings::default(),
+            tabs: TabsSettings::default(),
             indent,
         }
     }
@@ -260,6 +282,14 @@ font_size = 13
 # Zoom du code (ctrl-= / ctrl-- / ctrl-0) : chaque cran ajoute 1 px au texte
 # de l'éditeur seulement (pas à l'interface ni au terminal).
 zoom = 0
+
+[tabs]
+# Onglets : "normal" (un onglet par fichier), "preview" (comme VSCode : un
+# clic simple ouvre un aperçu, remplacé par le suivant tant que tu ne modifies
+# pas le fichier ou ne double-cliques pas dessus), ou "collapsed" (pas de
+# barre d'onglets : une bande sur le côté, qui s'ouvre au survol).
+# ctrl-tab / ctrl-shift-tab passent d'un fichier à l'autre dans tous les modes.
+mode = "normal"
 
 # Indentation par langage : { tabs = 4 } ou { spaces = 4 }.
 # "default" vaut pour tous les langages sans ligne à eux.

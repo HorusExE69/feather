@@ -1,6 +1,11 @@
 //! The main window: a dock with the file list, the editor and the terminal.
 
-use std::path::{Path, PathBuf};
+use std::{
+    cell::Cell,
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::{
     component::{
@@ -10,16 +15,18 @@ use gpui_kit::{
             panel_handle,
         },
     },
+    prelude::FluentBuilder as _,
     *,
 };
 
 use crate::{
     config,
     editor_panel::{self, EditorPanel},
-    explorer::{self, ExplorerEvent, ExplorerPanel},
+    explorer::{self, ExplorerEvent, ExplorerPanel, ICON_FONT, file_icon},
     palette::{Palette, PaletteCommand, PaletteEvent},
     perf,
     settings_page::SettingsPanel,
+    skin::FeatherSkin,
     terminal::TerminalPanel,
 };
 
@@ -41,6 +48,8 @@ actions!(
         ZoomIn,
         ZoomOut,
         ResetZoom,
+        NextTab,
+        PreviousTab,
         Quit,
         MovePanelLeft,
         MovePanelRight,
@@ -66,6 +75,11 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-shift-=", ZoomIn, None),
         KeyBinding::new("ctrl--", ZoomOut, None),
         KeyBinding::new("ctrl-0", ResetZoom, None),
+        // Next or previous open file, in every tab mode.
+        KeyBinding::new("ctrl-tab", NextTab, None),
+        KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
+        KeyBinding::new("ctrl-pagedown", NextTab, None),
+        KeyBinding::new("ctrl-pageup", PreviousTab, None),
         KeyBinding::new("ctrl-shift-p", OpenCommands, None),
         // Only in the editor: in the terminal, ctrl-g cancels the shell line.
         KeyBinding::new("ctrl-g", GoToLine, Some("EditorPanel")),
@@ -127,6 +141,13 @@ pub struct Workspace {
     palette: Option<(Entity<Palette>, Option<FocusHandle>, Subscription)>,
     /// The settings page, once opened (it may have been closed since).
     settings_page: Option<Entity<SettingsPanel>>,
+    /// Collapsed tab mode, shared with the skin (which then hides the code's
+    /// tab bars).
+    tabs_collapsed: Rc<Cell<bool>>,
+    /// The collapsed mode's side strip: open while hovered, or for a moment
+    /// after switching files from the keyboard.
+    strip_hovered: bool,
+    strip_flash_until: Option<Instant>,
     bench: Bench,
     _subscriptions: Vec<Subscription>,
 }
@@ -158,10 +179,11 @@ impl Workspace {
         let explorer = ExplorerPanel::new(dir.clone(), cx);
 
         let mut skin = None;
+        let tabs_collapsed = Rc::new(Cell::new(false));
         let dock = cx.new(|cx| {
             let s = DockSkin::new(cx);
             skin = Some(s.clone());
-            DockArea::new("feather", Some(1), window, cx).with_renderer(s)
+            DockArea::new("feather", Some(1), window, cx).with_renderer(FeatherSkin::new(s, tabs_collapsed.clone()))
         });
         // Only once the dock exists: these settings notify it.
         if let Some(skin) = skin {
@@ -188,7 +210,7 @@ impl Workspace {
 
         let open_files = cx.subscribe_in(&explorer, window, |this, _, event: &ExplorerEvent, window, cx| {
             match event {
-                ExplorerEvent::OpenFile(path) => this.open_file(path.clone(), window, cx),
+                ExplorerEvent::OpenFile { path, preview } => this.open_file_as(path.clone(), *preview, window, cx),
             }
         });
 
@@ -203,6 +225,9 @@ impl Workspace {
             git_branch: git_branch(&dir),
             palette: None,
             settings_page: None,
+            tabs_collapsed,
+            strip_hovered: false,
+            strip_flash_until: None,
             project_dir: dir,
             project_name,
             bench: if bench { Bench::Warmup(30) } else { Bench::Off },
@@ -218,8 +243,9 @@ impl Workspace {
             this.apply_settings(window, cx)
         });
         this._subscriptions.push(apply);
-        // "system" theme: now that there is a window to ask.
-        config::apply_theme(Some(window), cx);
+        // Everything that depends on the settings, now that there is a window
+        // ("system" theme, tab mode...): later changes come through the observer.
+        this.apply_settings(window, cx);
         this
     }
 
@@ -295,6 +321,14 @@ impl Workspace {
     /// the indentation of the open files.
     fn apply_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         config::apply_theme(Some(window), cx);
+        let mode = cx.global::<config::Settings>().tabs.mode;
+        self.tabs_collapsed.set(mode == config::TabMode::Collapsed);
+        if mode != config::TabMode::Preview {
+            // Leaving preview mode: every preview tab stays, for good.
+            for editor in &self.editors {
+                editor.update(cx, |e, cx| e.set_preview(false, cx));
+            }
+        }
         self.terminal.update(cx, |t, cx| t.apply_settings(window, cx));
         for editor in &self.editors {
             editor.update(cx, |e, cx| e.apply_settings(cx));
@@ -398,25 +432,44 @@ impl Workspace {
         self.dock.read(cx).panel(PanelId::from(editor.entity_id())).is_some()
     }
 
-    /// Opens a file in a tab of the center, or shows it if it is already open.
-    /// A blank untitled editor is replaced rather than kept beside it.
+    /// Opens a file in a tab of the center for good, or shows it.
     pub fn open_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_file_as(path, false, window, cx)
+    }
+
+    /// Opens a file, or shows it if it is already open. A blank untitled
+    /// editor is replaced rather than kept beside it. In preview mode, a
+    /// `preview` open replaces the previous preview tab; opening a previewed
+    /// file for good pins it.
+    pub fn open_file_as(&mut self, path: PathBuf, preview: bool, window: &mut Window, cx: &mut Context<Self>) {
         let path = path.canonicalize().unwrap_or(path);
+        let preview = preview && cx.global::<config::Settings>().tabs.mode == config::TabMode::Preview;
         let existing = self.editors.iter().find(|e| {
             e.read(cx).path() == Some(path.as_path()) && self.is_in_dock(e, cx)
         });
         if let Some(editor) = existing.cloned() {
+            if !preview {
+                editor.update(cx, |e, cx| e.set_preview(false, cx));
+            }
             self.reveal(editor, DockPlacement::Center, window, cx);
             return;
         }
 
-        let blank: Vec<_> = self
+        let mut replaced: Vec<_> = self
             .editors
             .iter()
             .filter(|e| e.read(cx).is_blank(cx) && self.is_in_dock(e, cx))
             .cloned()
             .collect();
+        if preview {
+            // Only one preview tab: the new one takes the old one's place.
+            replaced.extend(
+                self.editors.iter().filter(|e| e.read(cx).is_preview() && self.is_in_dock(e, cx)).cloned(),
+            );
+        }
+        let blank = replaced;
         let editor = EditorPanel::new(Some(path), window, cx);
+        editor.update(cx, |e, cx| e.set_preview(preview, cx));
         self.dock.update(cx, |d, cx| {
             d.add_panel_view(panel_handle(editor.clone()), DockPlacement::Center, None, window, cx);
             for old in blank {
@@ -457,6 +510,130 @@ impl Workspace {
             d.select_panel(PanelId::from(panel.entity_id()), window, cx);
         });
         panel.focus_handle(cx).focus(window, cx);
+    }
+
+    /// The open files, in the order they were opened.
+    fn open_editors(&self, cx: &App) -> Vec<Entity<EditorPanel>> {
+        self.editors.iter().filter(|e| self.is_in_dock(e, cx)).cloned().collect()
+    }
+
+    /// ctrl-tab / ctrl-shift-tab: the next or previous open file. In
+    /// collapsed mode the side strip shows for a moment.
+    fn cycle_tab(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let editors = self.open_editors(cx);
+        if editors.is_empty() {
+            return;
+        }
+        let current = editors
+            .iter()
+            .position(|e| e.focus_handle(cx).contains_focused(window, cx))
+            .or_else(|| self.active_editor.as_ref().and_then(|a| editors.iter().position(|e| e == a)))
+            .unwrap_or(0);
+        let next = (current as isize + step).rem_euclid(editors.len() as isize) as usize;
+        self.reveal(editors[next].clone(), DockPlacement::Center, window, cx);
+        if self.tabs_collapsed.get() {
+            self.flash_strip(cx);
+        }
+    }
+
+    fn flash_strip(&mut self, cx: &mut Context<Self>) {
+        let delay = Duration::from_millis(1200);
+        self.strip_flash_until = Some(Instant::now() + delay);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay + Duration::from_millis(50)).await;
+            this.update(cx, |_: &mut Self, cx| cx.notify()).ok();
+        })
+        .detach();
+    }
+
+    /// Collapsed tab mode: a thin strip on the right of the code, opened on
+    /// hover, listing the open files.
+    fn render_tab_strip(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        if !self.tabs_collapsed.get() {
+            return None;
+        }
+        let editors = self.open_editors(cx);
+        if editors.is_empty() {
+            return None;
+        }
+        let open = self.strip_hovered || self.strip_flash_until.is_some_and(|t| Instant::now() < t);
+        let theme = cx.theme();
+        let (muted, border, primary, hover, active_bg, popover) =
+            (theme.muted_foreground, theme.border, theme.primary, theme.list_hover, theme.list_active, theme.popover);
+        let dock = self.dock.read(cx);
+        let open_size = |placement| {
+            if dock.has_dock(placement) && dock.is_dock_open(placement) {
+                dock.dock_size(placement).unwrap_or(px(0.))
+            } else {
+                px(0.)
+            }
+        };
+        let (right, bottom) = (open_size(DockPlacement::Right), open_size(DockPlacement::Bottom));
+        let strip = div()
+            .id("tab-strip")
+            .absolute()
+            .top_0()
+            .right(right)
+            .bottom(bottom)
+            .flex()
+            .flex_col()
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                this.strip_hovered = *hovered;
+                cx.notify();
+            }));
+        if !open {
+            // Closed: a mark per open file, the active one highlighted.
+            return Some(strip.w(px(6.)).pt_2().gap_1().items_center().children(editors.iter().map(|e| {
+                let active = self.active_editor.as_ref() == Some(e);
+                div().w(px(3.)).h(px(14.)).rounded_sm().bg(if active { primary } else { border })
+            })));
+        }
+        Some(strip.w(px(240.)).py_1().bg(popover).border_l_1().border_color(border).children(
+            editors.into_iter().enumerate().map(|(ix, editor)| {
+                let e = editor.read(cx);
+                let name = e
+                    .path()
+                    .and_then(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "sans titre".into());
+                let (glyph, color) = file_icon(&name, false, false);
+                let color = color.map(|c| Hsla::from(rgb(c))).unwrap_or(muted);
+                let active = self.active_editor.as_ref() == Some(&editor);
+                let dirty = e.is_dirty();
+                let (show, close) = (editor.clone(), editor);
+                div()
+                    .id(("strip-row", ix))
+                    .h(px(26.))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .when(active, move |d| d.bg(active_bg))
+                    .child(div().w(px(16.)).font_family(ICON_FONT).text_color(color).child(glyph.to_string()))
+                    .child(div().flex_1().overflow_hidden().whitespace_nowrap().text_sm().child(name))
+                    .children(dirty.then(|| div().text_color(muted).child("●")))
+                    .child(
+                        div()
+                            .id(("strip-close", ix))
+                            .px_1()
+                            .text_color(muted)
+                            .hover(|s| s.text_color(gpui_kit::red()))
+                            .child("×")
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                cx.stop_propagation();
+                                let panel = close.clone();
+                                this.dock.update(cx, |d, cx| d.remove_panel(panel, window, cx));
+                                this.focus_editor(window, cx);
+                            })),
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.reveal(show.clone(), DockPlacement::Center, window, cx)
+                    }))
+            }),
+        ))
     }
 
     /// ctrl-w: closes the focused editor's tab (saving it first) and moves
@@ -558,6 +735,8 @@ impl Workspace {
             c("Ouvrir les réglages", Box::new(OpenSettings)),
             c("Ouvrir settings.toml", Box::new(OpenSettingsFile)),
             c("Ouvrir les raccourcis (keymap.toml)", Box::new(OpenKeymap)),
+            c("Fichier suivant", Box::new(NextTab)),
+            c("Fichier précédent", Box::new(PreviousTab)),
             c("Zoomer", Box::new(ZoomIn)),
             c("Dézoomer", Box::new(ZoomOut)),
             c("Réinitialiser le zoom", Box::new(ResetZoom)),
@@ -673,6 +852,7 @@ impl Render for Workspace {
         let muted = cx.theme().muted_foreground;
         let title = TitleBar::new().child(div().text_xs().text_color(muted).child(self.project_name.clone()));
         let status_bar = self.render_status_bar(cx);
+        let tab_strip = self.render_tab_strip(cx);
 
         div()
             .size_full()
@@ -692,6 +872,8 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &OpenFileFinder, window, cx| this.open_palette("", window, cx)))
             .on_action(cx.listener(|this, _: &OpenCommands, window, cx| this.open_palette(">", window, cx)))
             .on_action(cx.listener(|this, _: &GoToLine, window, cx| this.open_palette(":", window, cx)))
+            .on_action(cx.listener(|this, _: &NextTab, window, cx| this.cycle_tab(1, window, cx)))
+            .on_action(cx.listener(|this, _: &PreviousTab, window, cx| this.cycle_tab(-1, window, cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom(Some(1), cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(Some(-1), cx)))
             .on_action(cx.listener(|this, _: &ResetZoom, _, cx| this.zoom(None, cx)))
@@ -718,7 +900,7 @@ impl Render for Workspace {
                 this.move_focused_panel(DockPlacement::Center, window, cx)
             }))
             .child(title)
-            .child(div().flex_1().min_h_0().child(self.dock.clone()))
+            .child(div().relative().flex_1().min_h_0().child(self.dock.clone()).children(tab_strip))
             .child(status_bar)
             .children(self.palette.as_ref().map(|(palette, _, _)| {
                 // A click outside closes it; the palette sits near the top.
@@ -1280,5 +1462,100 @@ mod tests {
         assert_eq!(background(cx), dark);
         let error = cx.update(|_, cx| cx.global::<crate::config::ConfigErrors>().settings.clone());
         assert!(error.unwrap_or_default().contains("Nope"));
+    }
+
+    fn previews(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<(String, bool)> {
+        cx.update(|_, cx| {
+            let w = workspace.read(cx);
+            w.open_editors(cx)
+                .iter()
+                .map(|e| {
+                    let e = e.read(cx);
+                    let name = e.path().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
+                    (name.unwrap_or_default(), e.is_preview())
+                })
+                .collect()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn preview_mode_replaces_the_preview_and_pins_on_open_or_edit(cx: &mut TestAppContext) {
+        let dir = project("preview");
+        std::fs::write(dir.join("src/other.c"), "int x;\n").unwrap();
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        let open_as = |file: &str, preview: bool, cx: &mut VisualTestContext| {
+            let path = dir.join(file);
+            cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file_as(path, preview, window, cx)));
+        };
+
+        // Normal mode: a preview request opens for good.
+        open_as("Makefile", true, cx);
+        assert_eq!(previews(&workspace, cx), [("Makefile".into(), false)]);
+
+        cx.update(|_, cx| crate::config::set_setting(&["tabs", "mode"], toml_edit::value("preview"), cx)).unwrap();
+        open_as("src/main.c", true, cx);
+        open_as("src/other.c", true, cx);
+        assert_eq!(
+            previews(&workspace, cx),
+            [("Makefile".into(), false), ("other.c".into(), true)],
+            "the second preview replaced the first"
+        );
+        // Opening it for good (double click, enter) pins it.
+        open_as("src/other.c", false, cx);
+        assert_eq!(previews(&workspace, cx)[1], ("other.c".into(), false));
+        // Editing a preview pins it too.
+        open_as("src/main.c", true, cx);
+        let main = cx.update(|_, cx| workspace.read(cx).active_editor.clone().unwrap());
+        cx.update(|window, cx| main.read(cx).state.clone().update(cx, |s, cx| s.insert("x", window, cx)));
+        cx.run_until_parked();
+        assert!(!cx.update(|_, cx| main.read(cx).is_preview()));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn ctrl_tab_cycles_files_and_collapsed_mode_shows_the_strip(cx: &mut TestAppContext) {
+        let dir = project("cycle");
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| {
+                w.open_file(dir.join("src/main.c"), window, cx);
+                w.open_file(dir.join("Makefile"), window, cx);
+            })
+        });
+        // The editor that has the focus.
+        let active = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                let w = workspace.read(cx);
+                let e = w.open_editors(cx).into_iter().find(|e| e.focus_handle(cx).contains_focused(window, cx)).unwrap();
+                e.read(cx).path().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap()
+            })
+        };
+        assert_eq!(active(cx), "Makefile");
+        cx.simulate_keystrokes("ctrl-tab");
+        cx.run_until_parked();
+        assert_eq!(active(cx), "main.c", "wraps around to the first file");
+        cx.simulate_keystrokes("ctrl-shift-tab");
+        cx.run_until_parked();
+        assert_eq!(active(cx), "Makefile");
+
+        cx.update(|_, cx| crate::config::set_setting(&["tabs", "mode"], toml_edit::value("collapsed"), cx)).unwrap();
+        assert!(cx.update(|_, cx| workspace.read(cx).tabs_collapsed.get()));
+        cx.simulate_keystrokes("ctrl-tab");
+        let flashing = cx.update(|_, cx| workspace.read(cx).strip_flash_until.is_some());
+        assert!(flashing, "switching files shows the strip for a moment");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_tab_mode_applies_from_startup(cx: &mut TestAppContext) {
+        // Settings loaded before the window exists, as at a real startup.
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            init(cx);
+            crate::config::set_setting(&["tabs", "mode"], toml_edit::value("collapsed"), cx).unwrap();
+        });
+        let (workspace, cx) = cx.add_window_view(|window, cx| Workspace::new(None, false, window, cx));
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| workspace.read(cx).tabs_collapsed.get()));
     }
 }
