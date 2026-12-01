@@ -1,0 +1,4 @@
+# Not ours: the patched copy of gpui-base (see vendor/PATCHES.md).
+vendor/
+# The graph itself.
+graphify-out/
