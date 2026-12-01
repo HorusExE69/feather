@@ -1,9 +1,11 @@
 //! Feather: a fast, minimalist and fully customizable code editor.
 //!
-//! Step 1 prototype: an editor, a terminal and a file list in movable panels,
-//! plus `--bench` to measure the performance targets of docs/DESIGN.md.
+//! An editor, a terminal and a file list in movable panels. The command
+//! line (see cli.rs) takes a path, a preset (`--speed`) and `--bench`, which
+//! measures the performance targets of docs/DESIGN.md.
 
 mod assets;
+mod cli;
 mod config;
 mod edit;
 mod editor_panel;
@@ -16,30 +18,29 @@ mod skin;
 mod terminal;
 mod workspace;
 
-use std::path::PathBuf;
-
 use gpui_kit::*;
 
 fn main() {
     perf::mark_process_start();
 
-    let mut path = None;
-    let mut bench = false;
-    for arg in std::env::args().skip(1) {
-        match arg.as_str() {
-            // Lets CI check that the binary starts without a display.
-            "--version" | "-V" => {
-                println!("feather {}", env!("CARGO_PKG_VERSION"));
-                return;
+    let presets = config::list_presets(&config::config_dir());
+    let cli::Args { path, bench, preset } = match cli::parse(std::env::args().skip(1), &presets) {
+        cli::Cli::Run(args) => args,
+        cli::Cli::Exit { text, code } => {
+            if code == 0 {
+                println!("{text}");
+            } else {
+                eprintln!("{text}");
             }
-            "--bench" => bench = true,
-            _ => path = Some(PathBuf::from(arg)),
+            std::process::exit(code);
         }
-    }
+    };
 
     // Without an asset source every icon (dock arrows, menus) is invisible.
     gpui_kit::application().with_assets(assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
+        // Before the settings load: they are read with the preset on top.
+        cx.set_global(config::ActivePreset(preset));
         workspace::init(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {

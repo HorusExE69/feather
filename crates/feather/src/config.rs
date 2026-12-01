@@ -145,6 +145,34 @@ impl Settings {
     /// Parses settings.toml; a missing key keeps its default.
     pub fn parse(text: &str) -> Result<Self, String> {
         let settings: Self = toml::from_str(text).map_err(|e| e.to_string())?;
+        settings.checked()
+    }
+
+    /// settings.toml with a preset on top: each key the preset sets wins,
+    /// the others keep settings.toml's value. A mistake names its file.
+    pub fn layered(base: &str, preset: Option<(&str, &str)>) -> Result<Self, String> {
+        let settings = Self::parse(base).map_err(|e| format!("settings.toml : {}", compact(&e)))?;
+        let Some((name, text)) = preset else { return Ok(settings) };
+        let file = format!("presets/{name}.toml");
+        Self::parse(text).map_err(|e| format!("{file} : {}", compact(&e)))?;
+        let mut table: toml::Table = toml::from_str(base).map_err(|e| e.to_string())?;
+        let over: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
+        // One level deep: a preset's [editor] font_size replaces that key
+        // only, but its indent.c replaces settings.toml's indent.c whole.
+        for (key, value) in over {
+            match (table.get_mut(&key), value) {
+                (Some(toml::Value::Table(section)), toml::Value::Table(values)) => section.extend(values),
+                (_, value) => {
+                    table.insert(key, value);
+                }
+            }
+        }
+        let settings: Self = toml::Value::Table(table).try_into().map_err(|e: toml::de::Error| format!("{file} : {e}"))?;
+        settings.checked().map_err(|e| format!("{file} : {e}"))
+    }
+
+    fn checked(self) -> Result<Self, String> {
+        let settings = self;
         for (language, indent) in &settings.indent {
             if indent.tab_size().is_none() {
                 return Err(format!("indent.{language} : il faut soit tabs, soit spaces (pas les deux)"));
@@ -262,6 +290,8 @@ pub fn apply_keymap(user: &[UserBinding], cx: &mut App) -> Result<(), String> {
 
 pub const DEFAULT_SETTINGS: &str = r#"# Réglages de Feather. Rechargés dès que tu enregistres ce fichier.
 # Une ligne absente ou supprimée garde sa valeur par défaut.
+# Des variantes nommées vont dans presets/ : presets/speed.toml s'active avec
+# `feather --speed` (palette : « Créer un preset »).
 
 # Thème : "dark" (sombre), "light" (clair), "system" (suit le système),
 # ou le nom d'un thème : "Verdant" est fourni, et tes thèmes vont dans le
@@ -450,9 +480,19 @@ pub fn load(cx: &mut App) {
 /// Rereads settings.toml. True when the settings changed; on a mistake the
 /// previous settings stay and the error is recorded.
 pub fn reload_settings(dir: &Path, cx: &mut App) -> bool {
+    let preset = active_preset(cx).map(str::to_string);
     let result = std::fs::read_to_string(dir.join("settings.toml"))
-        .map_err(|e| e.to_string())
-        .and_then(|text| Settings::parse(&text));
+        .map_err(|e| format!("settings.toml : {e}"))
+        .and_then(|base| {
+            let preset = match &preset {
+                Some(name) => Some((
+                    name.as_str(),
+                    std::fs::read_to_string(preset_path(dir, name)).map_err(|e| format!("presets/{name}.toml : {e}"))?,
+                )),
+                None => None,
+            };
+            Settings::layered(&base, preset.as_ref().map(|(n, t)| (*n, t.as_str())))
+        });
     match result {
         Ok(settings) => {
             cx.global_mut::<ConfigErrors>().settings = None;
@@ -461,9 +501,91 @@ pub fn reload_settings(dir: &Path, cx: &mut App) -> bool {
                 return true;
             }
         }
-        Err(e) => cx.global_mut::<ConfigErrors>().settings = Some(format!("settings.toml : {}", compact(&e))),
+        Err(e) => cx.global_mut::<ConfigErrors>().settings = Some(e),
     }
     false
+}
+
+/// The preset Feather was started with (`feather --speed`), if any. Set
+/// before [`load`].
+pub struct ActivePreset(pub Option<String>);
+
+impl Global for ActivePreset {}
+
+pub fn active_preset(cx: &App) -> Option<&str> {
+    cx.try_global::<ActivePreset>().and_then(|p| p.0.as_deref())
+}
+
+/// Options of Feather itself: no preset may take their name.
+pub const RESERVED_FLAGS: &[&str] = &["version", "bench", "help", "preset", "check", "dump-api"];
+
+/// A preset's name is its command-line option: lowercase letters, digits,
+/// `-` and `_`, starting with a letter or a digit.
+pub fn check_preset_name(name: &str) -> Result<(), String> {
+    let valid = name.chars().next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+    if !valid {
+        return Err(format!("« {name} » : un preset s'appelle en minuscules, chiffres, - ou _ (ex. speed)"));
+    }
+    if RESERVED_FLAGS.contains(&name) {
+        return Err(format!("« {name} » est déjà une option de Feather (--{name})"));
+    }
+    Ok(())
+}
+
+/// The config folder in use: none in tests, which write no file.
+pub fn loaded_dir(cx: &App) -> Option<PathBuf> {
+    cx.try_global::<ConfigDir>().and_then(|d| d.0.clone())
+}
+
+pub fn preset_path(dir: &Path, name: &str) -> PathBuf {
+    dir.join("presets").join(format!("{name}.toml"))
+}
+
+/// The presets of the config folder (presets/*.toml), sorted by name.
+pub fn list_presets(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir.join("presets"))
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "toml"))
+                .filter_map(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
+                .filter(|name| check_preset_name(name).is_ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+const PRESET_TEMPLATE: &str = r#"# Preset « {name} » : `feather --{name} dossier` ouvre Feather avec ces réglages.
+# Même format que settings.toml, mais seulement ce qui change : chaque clé
+# d'ici remplace celle de settings.toml, les autres restent. Rechargé dès
+# que tu enregistres. Avec ce preset actif, les réglages modifiés depuis
+# l'interface (et le zoom) s'enregistrent ici.
+#
+# Exemple, enlève les # pour l'activer :
+#
+# theme = "light"
+#
+# [editor]
+# font_size = 15
+#
+# [tabs]
+# mode = "compact"
+"#;
+
+/// Creates presets/<name>.toml from a commented example (an existing one is
+/// kept) and returns its path.
+pub fn create_preset(name: &str, cx: &App) -> Result<PathBuf, String> {
+    check_preset_name(name)?;
+    let dir = loaded_dir(cx).ok_or("pas de dossier de config")?;
+    let path = preset_path(&dir, name);
+    if !path.exists() {
+        std::fs::create_dir_all(dir.join("presets")).map_err(|e| e.to_string())?;
+        std::fs::write(&path, PRESET_TEMPLATE.replace("{name}", name)).map_err(|e| e.to_string())?;
+    }
+    Ok(path)
 }
 
 /// Rereads keymap.toml and rebinds; on a mistake the previous bindings stay.
@@ -600,18 +722,31 @@ impl Global for ConfigDir {}
 /// settings.toml (keeping its comments and layout), then reread, so the file
 /// stays the only source of truth. `keys` is the TOML path, like
 /// `["editor", "font_size"]`.
+///
+/// With a preset active, the change goes into the preset's file instead.
 pub fn set_setting(keys: &[&str], value: toml_edit::Item, cx: &mut App) -> Result<(), String> {
     let dir = cx.try_global::<ConfigDir>().and_then(|d| d.0.clone());
-    let path = dir.as_ref().map(|d| d.join("settings.toml"));
-    let text = match &path {
-        Some(p) => std::fs::read_to_string(p).unwrap_or_else(|_| DEFAULT_SETTINGS.to_string()),
+    let preset = active_preset(cx).map(str::to_string);
+    let read_base = |cx: &App| match &dir {
+        Some(d) => std::fs::read_to_string(d.join("settings.toml")).unwrap_or_else(|_| DEFAULT_SETTINGS.to_string()),
         None => cx.try_global::<SettingsText>().map(|t| t.0.clone()).unwrap_or_else(|| DEFAULT_SETTINGS.to_string()),
     };
-    let new_text = edit_toml(&text, keys, value)?;
-    let settings = Settings::parse(&new_text)?;
-    match &path {
-        Some(p) => std::fs::write(p, &new_text).map_err(|e| e.to_string())?,
-        None => cx.set_global(SettingsText(new_text)),
+    let read_preset = |name: &str, cx: &App| match &dir {
+        Some(d) => std::fs::read_to_string(preset_path(d, name)).unwrap_or_default(),
+        None => cx.try_global::<PresetText>().map(|t| t.0.clone()).unwrap_or_default(),
+    };
+    let base = read_base(cx);
+    let preset_text = preset.as_deref().map(|name| read_preset(name, cx));
+    let (new_base, new_preset) = match &preset_text {
+        Some(text) => (base, Some(edit_toml(text, keys, value)?)),
+        None => (edit_toml(&base, keys, value)?, None),
+    };
+    let settings = Settings::layered(&new_base, preset.as_deref().zip(new_preset.as_deref()))?;
+    match (&dir, &preset, new_preset) {
+        (Some(d), Some(name), Some(text)) => std::fs::write(preset_path(d, name), text).map_err(|e| e.to_string())?,
+        (Some(d), _, _) => std::fs::write(d.join("settings.toml"), &new_base).map_err(|e| e.to_string())?,
+        (None, Some(_), Some(text)) => cx.set_global(PresetText(text)),
+        (None, _, _) => cx.set_global(SettingsText(new_base)),
     }
     if cx.global::<Settings>() != &settings {
         cx.set_global(settings);
@@ -721,9 +856,14 @@ struct KeymapText(String);
 impl Global for KeymapText {}
 
 /// In tests (no config folder), the settings file kept in memory.
-struct SettingsText(String);
+pub(crate) struct SettingsText(pub String);
 
 impl Global for SettingsText {}
+
+/// The active preset's text, in tests (they write no file).
+pub(crate) struct PresetText(pub String);
+
+impl Global for PresetText {}
 
 /// Sets `keys` to `value` in a TOML document, creating tables as needed,
 /// without touching the rest of the text.
@@ -843,6 +983,51 @@ mod tests {
         update_verdant_copy(&dir, &previous).unwrap();
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), "an older verdant, edited", "an edited copy is kept");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_preset_replaces_only_the_keys_it_sets() {
+        let base = "theme = \"dark\"\n[editor]\nfont_size = 13\nfont_family = \"Mono\"\n[indent]\nc = { tabs = 4 }\n";
+        let preset = "[editor]\nfont_size = 16\n[indent]\nc = { spaces = 2 }\n";
+        let settings = Settings::layered(base, Some(("speed", preset))).unwrap();
+        assert_eq!(settings.editor.font_size, 16.);
+        assert_eq!(settings.editor.font_family, "Mono", "the rest of [editor] stays");
+        assert_eq!(settings.theme, "dark");
+        let c = settings.indent["c"];
+        assert_eq!((c.tabs, c.spaces), (None, Some(2)), "indent.c replaced whole, not mixed");
+        assert_eq!(Settings::layered(base, None).unwrap().editor.font_size, 13.);
+    }
+
+    #[test]
+    fn a_mistake_names_its_file() {
+        let err = Settings::layered("", Some(("speed", "[editor]\nfontsize = 12\n"))).unwrap_err();
+        assert!(err.starts_with("presets/speed.toml") && err.contains("fontsize"), "{err}");
+        let err = Settings::layered("theme = 3", Some(("speed", ""))).unwrap_err();
+        assert!(err.starts_with("settings.toml"), "{err}");
+    }
+
+    #[test]
+    fn a_preset_name_must_make_an_option() {
+        for name in ["speed", "exam-42", "c_only"] {
+            assert!(check_preset_name(name).is_ok(), "{name}");
+        }
+        for name in ["", "Speed", "-x", "a b", "help", "version"] {
+            assert!(check_preset_name(name).is_err(), "{name}");
+        }
+        let dir = std::env::temp_dir().join(format!("feather-test-presets-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("presets")).unwrap();
+        for file in ["speed.toml", "exam.toml", "Bad Name.toml", "notes.txt"] {
+            std::fs::write(dir.join("presets").join(file), "").unwrap();
+        }
+        assert_eq!(list_presets(&dir), ["exam", "speed"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_preset_template_parses_and_names_its_option() {
+        let text = PRESET_TEMPLATE.replace("{name}", "speed");
+        assert!(text.contains("feather --speed"));
+        assert_eq!(Settings::parse(&text).unwrap(), Settings::default(), "only comments");
     }
 
     #[test]

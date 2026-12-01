@@ -326,14 +326,17 @@ impl Render for SettingsPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity().downgrade();
         let recording = self.recording.as_ref().map(|(a, _)| a.clone());
-        div().track_focus(&self.focus_handle).size_full().child(
-            SettingsView::new("feather-settings").sidebar_width(px(200.)).pages(vec![
-                appearance_page(cx),
-                editor_page(),
-                terminal_page(),
-                indentation_page(),
-                shortcuts_page(this, recording, cx),
-            ]),
-        )
+        let mut pages = vec![appearance_page(cx), editor_page(), terminal_page(), indentation_page()];
+        // With a preset (feather --speed), say where the changes go.
+        if let Some(name) = config::active_preset(cx) {
+            let note: SharedString =
+                format!("Preset --{name} actif : les changements vont dans presets/{name}.toml.").into();
+            pages = pages.into_iter().map(|page| page.description(note.clone())).collect();
+        }
+        pages.push(shortcuts_page(this, recording, cx));
+        div()
+            .track_focus(&self.focus_handle)
+            .size_full()
+            .child(SettingsView::new("feather-settings").sidebar_width(px(200.)).pages(pages))
     }
 }

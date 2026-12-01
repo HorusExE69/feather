@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::{
     component::{
-        ActiveTheme as _, IndexPath,
+        ActiveTheme as _, Disableable as _, IndexPath,
         command::{Command, CommandItem, CommandState},
         kbd::Kbd,
     },
@@ -27,6 +27,8 @@ pub enum PaletteEvent {
     GoToLine(usize),
     /// Dispatch this action once the focus is back where it was.
     Run(Box<dyn Action>),
+    /// The answer to a question (see [`Palette::ask`]).
+    Answer(String),
     Dismissed,
 }
 
@@ -40,6 +42,15 @@ enum Mode {
     Files,
     Commands,
     Line,
+    Ask,
+}
+
+/// A question: one of `options` (what is typed filters them), or what is
+/// typed itself when `free` gives the label to offer it with ("{}" stands
+/// for the text).
+struct Question {
+    options: Vec<String>,
+    free: Option<&'static str>,
 }
 
 const MAX_RESULTS: usize = 60;
@@ -61,6 +72,9 @@ pub struct Palette {
     results: Vec<usize>,
     /// Replaces the file search's placeholder (e.g. "Ouvrir à côté").
     prompt: Option<&'static str>,
+    question: Option<Question>,
+    /// A question's answers for the current query: (answer, label).
+    answers: Vec<(String, String)>,
 }
 
 /// Every file of the project, hidden files and build folders left out.
@@ -110,8 +124,42 @@ impl Palette {
             if !query.is_empty() {
                 state.update(cx, |s, cx| s.set_query(query, window, cx));
             }
-            let mut this =
-                Self { state, query: query.to_string(), files, commands, results: Vec::new(), prompt: None };
+            let mut this = Self {
+                state,
+                query: query.to_string(),
+                files,
+                commands,
+                results: Vec::new(),
+                prompt: None,
+                question: None,
+                answers: Vec::new(),
+            };
+            this.refresh();
+            this
+        })
+    }
+
+    /// A palette that asks: pick one of `options`, or with `free`, type an
+    /// answer of your own.
+    pub fn ask(
+        prompt: &'static str,
+        options: Vec<String>,
+        free: Option<&'static str>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        cx.new(|cx| {
+            let state = cx.new(|cx| CommandState::new(window, cx));
+            let mut this = Self {
+                state,
+                query: String::new(),
+                files: Vec::new(),
+                commands: Vec::new(),
+                results: Vec::new(),
+                prompt: Some(prompt),
+                question: Some(Question { options, free }),
+                answers: Vec::new(),
+            };
             this.refresh();
             this
         })
@@ -133,7 +181,9 @@ impl Palette {
     }
 
     fn mode(&self) -> Mode {
-        if self.query.starts_with('>') {
+        if self.question.is_some() {
+            Mode::Ask
+        } else if self.query.starts_with('>') {
             Mode::Commands
         } else if self.query.starts_with(':') {
             Mode::Line
@@ -162,6 +212,24 @@ impl Palette {
                     .collect()
             }
             Mode::Line => vec![(0, 0)],
+            Mode::Ask => {
+                let Some(question) = &self.question else { return };
+                let query = self.query.trim();
+                let mut scored: Vec<(i64, usize)> = question
+                    .options
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, o)| fuzzy::score(query, o, 0).map(|(s, _)| (s, i)))
+                    .collect();
+                scored.sort_by(|a, b| b.0.cmp(&a.0));
+                self.answers = scored.into_iter().map(|(_, i)| (question.options[i].clone(), question.options[i].clone())).collect();
+                if let Some(label) = question.free {
+                    if !query.is_empty() && !question.options.iter().any(|o| o == query) {
+                        self.answers.insert(0, (query.to_string(), label.replace("{}", query)));
+                    }
+                }
+                Vec::new()
+            }
         };
         // Stable sort: equal scores keep the alphabetical (or listed) order.
         scored.sort_by(|a, b| b.0.cmp(&a.0));
@@ -187,6 +255,11 @@ impl Palette {
             Mode::Line => {
                 if let Some(line) = self.line_number() {
                     cx.emit(PaletteEvent::GoToLine(line));
+                }
+            }
+            Mode::Ask => {
+                if let Some((answer, _)) = self.answers.get(index) {
+                    cx.emit(PaletteEvent::Answer(answer.clone()));
                 }
             }
         }
@@ -232,6 +305,16 @@ impl Palette {
                     })
                 })
                 .collect(),
+            Mode::Ask => {
+                if self.answers.is_empty() {
+                    let hint = match self.question.as_ref().and_then(|q| q.free) {
+                        Some(_) => "Tape un nom",
+                        None => "Aucun preset : crée-en un (« Créer un preset »)",
+                    };
+                    return vec![CommandItem::new().label(hint).disabled(true)];
+                }
+                self.answers.iter().map(|(_, label)| CommandItem::new().label(label.clone())).collect()
+            }
             Mode::Line => {
                 let label = match self.line_number() {
                     Some(n) => format!("Aller à la ligne {n}"),
@@ -281,6 +364,7 @@ impl Render for Palette {
             Mode::Files => self.prompt.unwrap_or("Chercher un fichier  (> commandes, : ligne)"),
             Mode::Commands => "Chercher une commande",
             Mode::Line => "Numéro de ligne",
+            Mode::Ask => self.prompt.unwrap_or(""),
         };
         Command::new(&self.state)
             .items(self.items(window, cx))

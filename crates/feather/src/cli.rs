@@ -1,0 +1,120 @@
+//! The command line: `feather [--preset-name] [--bench] [path]`.
+//!
+//! Every preset of the config folder is an option of its own: with
+//! presets/speed.toml, `feather --speed my-project/` starts with it.
+
+use std::path::PathBuf;
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Args {
+    pub path: Option<PathBuf>,
+    pub bench: bool,
+    pub preset: Option<String>,
+}
+
+/// What to do: open a window, or print something and exit with a code.
+#[derive(Debug, PartialEq)]
+pub enum Cli {
+    Run(Args),
+    Exit { text: String, code: i32 },
+}
+
+/// Reads the arguments (without the program name). `presets` are the
+/// presets that exist, each an option.
+pub fn parse(args: impl IntoIterator<Item = String>, presets: &[String]) -> Cli {
+    let mut parsed = Args::default();
+    let mut only_paths = false;
+    for arg in args {
+        if only_paths || !arg.starts_with('-') || arg == "-" {
+            parsed.path = Some(PathBuf::from(arg));
+            continue;
+        }
+        match arg.as_str() {
+            "--" => only_paths = true,
+            // Lets CI check that the binary starts without a display.
+            "--version" | "-V" => {
+                return Cli::Exit { text: format!("feather {}", env!("CARGO_PKG_VERSION")), code: 0 };
+            }
+            "--help" | "-h" => return Cli::Exit { text: usage(presets), code: 0 },
+            "--bench" => parsed.bench = true,
+            _ => {
+                let name = arg.trim_start_matches('-');
+                if !arg.starts_with("--") || !presets.iter().any(|p| p == name) {
+                    return Cli::Exit { text: format!("feather : option inconnue {arg}\n\n{}", usage(presets)), code: 2 };
+                }
+                if let Some(first) = &parsed.preset {
+                    return Cli::Exit {
+                        text: format!("feather : un seul preset à la fois (--{first} et {arg})"),
+                        code: 2,
+                    };
+                }
+                parsed.preset = Some(name.to_string());
+            }
+        }
+    }
+    Cli::Run(parsed)
+}
+
+fn usage(presets: &[String]) -> String {
+    let mut text = String::from(
+        "Usage : feather [--PRESET] [DOSSIER | FICHIER]\n\
+         \n\
+         Sans chemin, Feather ouvre le dossier courant.\n\
+         \n\
+         Options :\n  \
+           --PRESET     les réglages du preset presets/PRESET.toml, par-dessus settings.toml\n  \
+           --bench      mesure les performances (voir docs/DESIGN.md)\n  \
+           --version    affiche la version\n  \
+           --help       affiche cette aide\n",
+    );
+    if presets.is_empty() {
+        text.push_str("\nAucun preset pour l'instant : la palette (ctrl-shift-p) → « Créer un preset ».\n");
+    } else {
+        text.push_str("\nPresets :\n");
+        for name in presets {
+            text.push_str(&format!("  --{name}\n"));
+        }
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(args: &[&str]) -> Cli {
+        let presets = vec!["speed".to_string(), "exam".to_string()];
+        parse(args.iter().map(|a| a.to_string()), &presets)
+    }
+
+    #[test]
+    fn a_preset_is_an_option_of_its_own() {
+        assert_eq!(
+            run(&["--speed", "my project"]),
+            Cli::Run(Args { path: Some("my project".into()), bench: false, preset: Some("speed".into()) })
+        );
+        assert_eq!(run(&["src/main.c"]), Cli::Run(Args { path: Some("src/main.c".into()), ..Args::default() }));
+        assert_eq!(run(&[]), Cli::Run(Args::default()));
+    }
+
+    #[test]
+    fn an_unknown_option_or_two_presets_are_refused() {
+        let Cli::Exit { text, code: 2 } = run(&["--fast"]) else { panic!("refused") };
+        assert!(text.contains("--fast") && text.contains("--speed") && text.contains("--exam"), "{text}");
+        assert!(matches!(run(&["-speed"]), Cli::Exit { code: 2, .. }), "two dashes");
+        assert!(matches!(run(&["--speed", "--exam"]), Cli::Exit { code: 2, .. }));
+    }
+
+    #[test]
+    fn after_two_dashes_everything_is_a_path() {
+        assert_eq!(run(&["--", "--speed"]), Cli::Run(Args { path: Some("--speed".into()), ..Args::default() }));
+    }
+
+    #[test]
+    fn help_lists_the_presets() {
+        let Cli::Exit { text, code: 0 } = run(&["--help"]) else { panic!("help") };
+        assert!(text.contains("  --speed\n") && text.contains("  --exam\n"), "{text}");
+        let Cli::Exit { text, .. } = parse(["-h".to_string()], &[]) else { panic!("help") };
+        assert!(text.contains("Créer un preset"), "{text}");
+    }
+}

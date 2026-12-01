@@ -65,8 +65,17 @@ actions!(
         FocusGroup2,
         FocusGroup3,
         FocusGroup4,
+        CreatePreset,
+        OpenPreset,
     ]
 );
+
+/// What the palette can ask for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Question {
+    NewPreset,
+    OpenPreset,
+}
 
 pub fn init(cx: &mut App) {
     explorer::init(cx);
@@ -170,6 +179,8 @@ pub struct Workspace {
     /// Opened with ctrl-\ or ctrl-shift-\: the chosen file goes into a new
     /// area on that side of the current one.
     palette_split: Option<Placement>,
+    /// What the palette is asking, when it asks something.
+    palette_question: Option<Question>,
     /// The settings page, once opened (it may have been closed since).
     settings_page: Option<Entity<SettingsPanel>>,
     /// The tab mode, shared with the skin (which hides the code's tab bars in
@@ -258,6 +269,7 @@ impl Workspace {
             git_branch: git_branch(&dir),
             palette: None,
             palette_split: None,
+            palette_question: None,
             settings_page: None,
             tab_mode,
             strip_hovered: false,
@@ -314,8 +326,13 @@ impl Workspace {
         let dir = config::config_dir();
         let (settings_path, keymap_path, themes_dir) =
             (dir.join("settings.toml"), dir.join("keymap.toml"), dir.join("themes"));
+        let preset_path = config::active_preset(cx).map(|name| config::preset_path(&dir, name));
         cx.spawn_in(window, async move |this, cx| {
             let mut settings_watch = config::FileWatch::default();
+            let mut preset_watch = config::FileWatch::default();
+            if let Some(path) = &preset_path {
+                preset_watch.changed(path);
+            }
             let mut keymap_watch = config::FileWatch::default();
             let mut themes_watch = config::FolderWatch::default();
             // Already loaded at startup.
@@ -324,7 +341,8 @@ impl Workspace {
             themes_watch.changed(&themes_dir);
             loop {
                 cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
-                let settings_changed = settings_watch.changed(&settings_path);
+                let preset_changed = preset_path.as_ref().is_some_and(|p| preset_watch.changed(p));
+                let settings_changed = settings_watch.changed(&settings_path) | preset_changed;
                 let keymap_changed = keymap_watch.changed(&keymap_path);
                 let themes_changed = themes_watch.changed(&themes_dir);
                 if !settings_changed && !keymap_changed && !themes_changed {
@@ -407,6 +425,8 @@ impl Workspace {
         let config_error: Option<SharedString> =
             cx.try_global::<config::ConfigErrors>().and_then(|e| e.first()).map(|e| e.to_string().into());
         let notice = self.notice.as_ref().filter(|(_, until)| Instant::now() < *until).map(|(text, _)| text.clone());
+        let preset: Option<SharedString> = config::active_preset(cx).map(|name| format!("preset {name}").into());
+        let primary = theme.primary;
         let editor = self.active_editor.as_ref().filter(|e| self.is_in_dock(e, cx));
         let (indent, language, position) = match editor {
             Some(e) => {
@@ -427,7 +447,10 @@ impl Workspace {
             .text_color(muted)
             .border_t_1()
             .border_color(border)
-            .child(div().flex().items_center().gap_1().children(self.git_branch.clone().map(|b| {
+            .child(div().flex().items_center().gap_1().children(preset.map(|p| {
+                // The preset Feather runs with: settings changed now go into it.
+                div().mr_2().text_color(primary).child(p)
+            })).children(self.git_branch.clone().map(|b| {
                 div()
                     .flex()
                     .items_center()
@@ -536,6 +559,30 @@ impl Workspace {
                 }
             }
         }
+    }
+
+    /// Asks something in the palette; the answer comes back as
+    /// [`PaletteEvent::Answer`].
+    fn ask(&mut self, question: Question, window: &mut Window, cx: &mut Context<Self>) {
+        let presets = config::loaded_dir(cx).map(|dir| config::list_presets(&dir)).unwrap_or_default();
+        let (prompt, options, free) = match question {
+            Question::NewPreset => (
+                "Nom du nouveau preset (il deviendra l'option --nom)",
+                presets,
+                Some("Créer le preset « {} »"),
+            ),
+            Question::OpenPreset => ("Ouvrir un preset", presets, None),
+        };
+        let return_focus = window.focused(cx);
+        let palette = Palette::ask(prompt, options, free, window, cx);
+        let events = cx.subscribe_in(&palette, window, |this, _, event: &PaletteEvent, window, cx| {
+            this.on_palette_event(event, window, cx)
+        });
+        palette.update(cx, |p, cx| p.focus(window, cx));
+        self.palette = Some((palette, return_focus, events));
+        self.palette_split = None;
+        self.palette_question = Some(question);
+        cx.notify();
     }
 
     /// ctrl-\ / ctrl-shift-\: the file finder, for a new area beside or
@@ -928,6 +975,8 @@ impl Workspace {
             c("Ouvrir les réglages", Box::new(OpenSettings)),
             c("Ouvrir settings.toml", Box::new(OpenSettingsFile)),
             c("Ouvrir les raccourcis (keymap.toml)", Box::new(OpenKeymap)),
+            c("Créer un preset", Box::new(CreatePreset)),
+            c("Ouvrir un preset", Box::new(OpenPreset)),
             c("Fichier suivant", Box::new(NextTab)),
             c("Fichier précédent", Box::new(PreviousTab)),
             c("Zoomer", Box::new(ZoomIn)),
@@ -947,6 +996,7 @@ impl Workspace {
         palette.update(cx, |p, cx| p.focus(window, cx));
         self.palette = Some((palette, return_focus, events));
         self.palette_split = None;
+        self.palette_question = None;
         cx.notify();
     }
 
@@ -960,7 +1010,20 @@ impl Workspace {
     fn on_palette_event(&mut self, event: &PaletteEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.close_palette(window, cx);
         let split = self.palette_split.take();
+        let question = self.palette_question.take();
         match event {
+            PaletteEvent::Answer(answer) => match question {
+                Some(Question::NewPreset) => match config::create_preset(answer.trim(), cx) {
+                    Ok(path) => self.open_file(path, window, cx),
+                    Err(e) => self.show_notice(e, cx),
+                },
+                Some(Question::OpenPreset) => {
+                    if let Some(dir) = config::loaded_dir(cx) {
+                        self.open_file(config::preset_path(&dir, answer), window, cx)
+                    }
+                }
+                None => {}
+            },
             PaletteEvent::OpenFile(path) => self.open_file_in(path.clone(), false, split, window, cx),
             PaletteEvent::GoToLine(line) => {
                 if let Some(editor) = self.active_editor.clone().filter(|e| self.is_in_dock(e, cx)) {
@@ -1064,6 +1127,10 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &FocusGroup2, window, cx| this.focus_group(1, window, cx)))
             .on_action(cx.listener(|this, _: &FocusGroup3, window, cx| this.focus_group(2, window, cx)))
             .on_action(cx.listener(|this, _: &FocusGroup4, window, cx| this.focus_group(3, window, cx)))
+            .on_action(cx.listener(|this, _: &CreatePreset, window, cx| {
+                this.ask(Question::NewPreset, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenPreset, window, cx| this.ask(Question::OpenPreset, window, cx)))
             .on_action(cx.listener(|this, _: &OpenBeside, window, cx| {
                 this.open_split_palette(Placement::Right, window, cx)
             }))
@@ -1961,6 +2028,62 @@ mod tests {
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         assert_eq!(areas(&workspace, cx), [vec!["Makefile"], vec!["main.c"]]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn with_a_preset_changed_settings_go_into_the_preset(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(crate::config::ActivePreset(Some("speed".into())));
+            init(cx);
+        });
+        let (_workspace, cx) = cx.add_window_view(|window, cx| Workspace::new(None, false, window, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("ctrl-=");
+        cx.run_until_parked();
+        let (zoom, preset, base) = cx.update(|_, cx| {
+            (
+                cx.global::<crate::config::Settings>().ui.zoom,
+                cx.try_global::<crate::config::PresetText>().map(|t| t.0.clone()),
+                cx.try_global::<crate::config::SettingsText>().map(|t| t.0.clone()),
+            )
+        });
+        assert_eq!(zoom, 1);
+        assert!(preset.is_some_and(|t| t.contains("zoom = 1")), "written into the preset");
+        assert!(base.is_none(), "settings.toml untouched");
+    }
+
+    #[gpui_kit::test]
+    fn the_palette_creates_a_preset_and_opens_it(cx: &mut TestAppContext) {
+        let dir = project("presets");
+        let config_dir = dir.join("config");
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.update(|_, cx| cx.set_global(crate::config::ConfigDir(Some(config_dir.clone()))));
+
+        // A name that cannot be an option: refused, said in the status bar.
+        cx.dispatch_action(super::CreatePreset);
+        assert!(palette_open(&workspace, cx));
+        cx.simulate_input("Speed");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let notice = cx.update(|_, cx| workspace.read(cx).notice.as_ref().map(|(n, _)| n.to_string()));
+        assert!(notice.is_some_and(|n| n.contains("minuscules")));
+
+        cx.dispatch_action(super::CreatePreset);
+        cx.simulate_input("speed");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let file = config_dir.join("presets/speed.toml");
+        assert!(std::fs::read_to_string(&file).unwrap().contains("feather --speed"));
+        assert_eq!(focused_file(&workspace, cx).as_deref(), Some("speed.toml"), "opened to edit");
+
+        // "Ouvrir un preset" lists it.
+        cx.dispatch_action(super::OpenPreset);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(!palette_open(&workspace, cx));
+        assert_eq!(focused_file(&workspace, cx).as_deref(), Some("speed.toml"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
