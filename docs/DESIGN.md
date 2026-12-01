@@ -92,6 +92,10 @@ Chaque serveur installable est décrit par une recette `github`, `npm` ou `pip`.
 
 **Pas prévu :** débogueur pas à pas, interface git complète, minimap, fil d'Ariane, éditeur de réglages graphique, boutique d'extensions, aperçu Markdown.
 
+## Configuration (étape 2, faite le 1er décembre 2026)
+
+`settings.toml` et `keymap.toml` sont en place (`src/config.rs`) : créés commentés au premier lancement, relus deux fois par seconde, appliqués à chaud (thème, polices de l'éditeur et du terminal, taille de l'interface, délai de sauvegarde, indentation des fichiers ouverts, raccourcis). Les raccourcis enregistrés au démarrage (ceux de gpui-kit et de Feather) sont photographiés ; chaque rechargement repart de cette photo puis ajoute `keymap.toml`. Une erreur garde la dernière config valide et s'affiche dans la barre d'état. Restent pour l'étape 2 : les fichiers de thèmes (`themes/*.toml`), les modes d'onglets, les presets, la disposition et la reprise de session.
+
 ## Idées ajoutées le 1er décembre 2026
 
 **Faites tout de suite :**
@@ -99,7 +103,7 @@ Chaque serveur installable est décrit par une recette `github`, `npm` ou `pip`.
 - **Windows :** le terminal ouvre WSL (sa distribution par défaut, dans le dossier du projet) quand il est installé, PowerShell sinon.
 - **Explorateur :** une icône colorée par type de fichier (C, `.h`, C++, Python, Rust, Makefile, Markdown, shell, config, JSON, images), en glyphes Nerd Font.
 - **Indentation par défaut :** 4 espaces en Python, une tabulation de largeur 4 partout ailleurs ; la barre d'état l'affiche. Réglable par langage avec `settings.toml`.
-- **`ctrl-alt-`` ` :** le terminal va dans le dossier du fichier ouvert (la ligne en cours du shell est effacée avant le `cd`) et prend le focus. Pas `alt-`` ` comme prévu d'abord : GNOME s'en sert pour passer d'une fenêtre à l'autre d'une même application.
+- **`alt-t` :** le terminal va dans le dossier du fichier ouvert (la ligne en cours du shell est effacée avant le `cd`) et prend le focus. Ni `alt-`` ` (GNOME s'en sert pour passer d'une fenêtre à l'autre d'une même application), ni `ctrl-alt-`` ` (impossible d'une main).
 
 **Pour plus tard, à leur étape :**
 - **Trois modes d'onglets (étape 2, avec `settings.toml`) :**

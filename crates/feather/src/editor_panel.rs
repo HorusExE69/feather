@@ -15,12 +15,12 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, ElementExt as _,
         dock::{BasePanel, Panel, PanelEvent},
-        input::{Editor, EditorState, GutterStyle, InputEvent, TabSize},
+        input::{Editor, EditorState, GutterStyle, InputEvent},
     },
     *,
 };
 
-use crate::{edit, perf};
+use crate::{config::Settings, edit, perf};
 
 actions!(
     editor,
@@ -53,7 +53,6 @@ pub fn init(cx: &mut App) {
     ]);
 }
 
-const AUTOSAVE_DELAY: Duration = Duration::from_millis(1000);
 /// Space between the fold arrows and the code; the separator starts it.
 const GUTTER_GAP: Pixels = px(8.);
 
@@ -88,16 +87,6 @@ fn language_for(path: &Path) -> &'static str {
     }
 }
 
-/// Default indentation by language: 4 spaces in Python (PEP 8), a tab of
-/// width 4 everywhere else (the 42 norm, Makefiles). settings.toml will make
-/// it configurable.
-fn indent_for(language: &str) -> TabSize {
-    match language {
-        "python" => TabSize { tab_size: 4, hard_tabs: false },
-        _ => TabSize { tab_size: 4, hard_tabs: true },
-    }
-}
-
 impl EditorPanel {
     pub fn new(path: Option<PathBuf>, window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
@@ -108,10 +97,12 @@ impl EditorPanel {
                 .unwrap_or_default();
             let lines = text.lines().count();
             let language = path.as_deref().map(language_for).unwrap_or("text");
+            // settings.toml's [indent]: 4 spaces in Python, a tab elsewhere by default.
+            let indent = cx.global::<Settings>().indent(language);
             let state = cx.new(|cx| {
                 EditorState::new(window, cx)
                     .language(language)
-                    .tab_size(indent_for(language))
+                    .tab_size(indent)
                     // Like VSCode: no soft wrap by default. Wrapping measures
                     // every line, which costs seconds on very large files.
                     .soft_wrap(false)
@@ -157,8 +148,8 @@ impl EditorPanel {
     }
 
     /// The indentation as shown in the status bar.
-    pub fn indent_label(&self) -> String {
-        let indent = indent_for(self.language);
+    pub fn indent_label(&self, cx: &App) -> String {
+        let indent = cx.global::<Settings>().indent(self.language);
         if indent.hard_tabs {
             format!("Tabulations : {}", indent.tab_size)
         } else {
@@ -193,12 +184,20 @@ impl EditorPanel {
         (position.line as usize + 1, position.character as usize + 1)
     }
 
+    /// Follows settings.toml: the indentation of this file's language.
+    pub fn apply_settings(&mut self, cx: &mut Context<Self>) {
+        let indent = cx.global::<Settings>().indent(self.language);
+        self.state.update(cx, |s, cx| s.set_tab_size(indent, cx));
+    }
+
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.dirty = true;
         cx.notify();
-        if self.path.is_some() {
+        // settings.toml's editor.autosave_delay_ms; 0 means no autosave.
+        let delay = cx.global::<Settings>().editor.autosave_delay_ms;
+        if self.path.is_some() && delay > 0 {
             self.autosave = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(AUTOSAVE_DELAY).await;
+                cx.background_executor().timer(Duration::from_millis(delay)).await;
                 this.update(cx, |this: &mut Self, cx| this.save(cx)).ok();
             }));
         }
@@ -367,14 +366,6 @@ mod tests {
     use std::path::Path;
 
     use super::language_for;
-
-    #[test]
-    fn python_indents_with_spaces_everything_else_with_tabs() {
-        assert!(!super::indent_for("python").hard_tabs);
-        assert!(super::indent_for("c").hard_tabs);
-        assert!(super::indent_for("make").hard_tabs);
-        assert_eq!(super::indent_for("python").tab_size, 4);
-    }
 
     #[test]
     fn languages_follow_the_file_name() {

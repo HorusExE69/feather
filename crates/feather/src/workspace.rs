@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::{
     component::{
-        ActiveTheme as _, Icon, Theme, ThemeMode, TitleBar,
+        ActiveTheme as _, Icon, TitleBar,
         dock::{
             BasePanel, DockArea, DockLayout, DockPlacement, DockSkin, Panel, PanelId, PanelStyle,
             panel_handle,
@@ -14,6 +14,7 @@ use gpui_kit::{
 };
 
 use crate::{
+    config,
     editor_panel::{self, EditorPanel},
     explorer::{self, ExplorerEvent, ExplorerPanel},
     palette::{Palette, PaletteCommand, PaletteEvent},
@@ -33,6 +34,8 @@ actions!(
         OpenFileFinder,
         OpenCommands,
         GoToLine,
+        OpenSettings,
+        OpenKeymap,
         Quit,
         MovePanelLeft,
         MovePanelRight,
@@ -42,19 +45,14 @@ actions!(
 );
 
 pub fn init(cx: &mut App) {
-    // Dark until settings.toml lets you choose (step 2).
-    Theme::change(ThemeMode::Dark, None, cx);
-    let theme = Theme::global_mut(cx);
-    theme.mono_font_family = "JetBrainsMono Nerd Font".into();
-    theme.mono_font_size = px(13.);
-
     explorer::init(cx);
     editor_panel::init(cx);
 
     cx.bind_keys([
         KeyBinding::new("ctrl-`", ToggleTerminal, None),
-        // Not alt-`: GNOME uses it to switch between an app's windows.
-        KeyBinding::new("ctrl-alt-`", TerminalToFileFolder, None),
+        // alt-t, one hand: alt-` is GNOME's (switch between an app's
+        // windows) and ctrl-alt-` needs both hands.
+        KeyBinding::new("alt-t", TerminalToFileFolder, None),
         KeyBinding::new("ctrl-p", OpenFileFinder, None),
         KeyBinding::new("ctrl-shift-p", OpenCommands, None),
         // Only in the editor: in the terminal, ctrl-g cancels the shell line.
@@ -78,6 +76,11 @@ pub fn init(cx: &mut App) {
         ]);
     }
     cx.on_action(|_: &Quit, cx| cx.quit());
+
+    // Every binding so far is the base that keymap.toml adds to.
+    config::BaseKeymap::capture(cx);
+    config::load(cx);
+    config::apply_theme(None, cx);
 }
 
 /// The scripted benchmark, one step per frame (see `--bench`).
@@ -193,6 +196,9 @@ impl Workspace {
         this.track_editor(editor.clone(), window, cx);
         editor.focus_handle(cx).focus(window, cx);
         this.watch_git_branch(cx);
+        this.watch_config(window, cx);
+        // "system" theme: now that there is a window to ask.
+        config::apply_theme(Some(window), cx);
         this
     }
 
@@ -217,15 +223,66 @@ impl Workspace {
         .detach();
     }
 
+    /// Rereads settings.toml and keymap.toml when they change (checked twice
+    /// a second), and applies them.
+    fn watch_config(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if cfg!(test) {
+            return;
+        }
+        let dir = config::config_dir();
+        let (settings_path, keymap_path) = (dir.join("settings.toml"), dir.join("keymap.toml"));
+        cx.spawn_in(window, async move |this, cx| {
+            let mut settings_watch = config::FileWatch::default();
+            let mut keymap_watch = config::FileWatch::default();
+            // Already loaded at startup.
+            settings_watch.changed(&settings_path);
+            keymap_watch.changed(&keymap_path);
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                let settings_changed = settings_watch.changed(&settings_path);
+                let keymap_changed = keymap_watch.changed(&keymap_path);
+                if !settings_changed && !keymap_changed {
+                    continue;
+                }
+                let alive = this.update_in(cx, |this: &mut Self, window, cx| {
+                    if settings_changed && config::reload_settings(&dir, cx) {
+                        this.apply_settings(window, cx);
+                    }
+                    if keymap_changed {
+                        config::reload_keymap(&dir, cx);
+                    }
+                    cx.notify();
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Applies new settings everywhere: theme and fonts, the terminal's font,
+    /// the indentation of the open files.
+    fn apply_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        config::apply_theme(Some(window), cx);
+        self.terminal.update(cx, |t, cx| t.apply_settings(window, cx));
+        for editor in &self.editors {
+            editor.update(cx, |e, cx| e.apply_settings(cx));
+        }
+        window.refresh();
+    }
+
     fn render_status_bar(&self, cx: &App) -> Div {
         let theme = cx.theme();
-        let (muted, border) = (theme.muted_foreground, theme.border);
+        let (muted, border, danger) = (theme.muted_foreground, theme.border, theme.danger);
+        let config_error: Option<SharedString> =
+            cx.try_global::<config::ConfigErrors>().and_then(|e| e.first()).map(|e| e.to_string().into());
         let editor = self.active_editor.as_ref().filter(|e| self.is_in_dock(e, cx));
         let (indent, language, position) = match editor {
             Some(e) => {
                 let e = e.read(cx);
                 let (line, col) = e.cursor(cx);
-                (Some(e.indent_label()), Some(e.language_label()), Some(format!("Ln {line}, Col {col}")))
+                (Some(e.indent_label(cx)), Some(e.language_label()), Some(format!("Ln {line}, Col {col}")))
             }
             None => (None, None, None),
         };
@@ -247,6 +304,9 @@ impl Workspace {
                     .gap_1()
                     .child(Icon::empty().path("icons/git-branch.svg").size(px(12.)).text_color(muted))
                     .child(b)
+            })).children(config_error.map(|e| {
+                // A mistake in settings.toml or keymap.toml, until it is fixed.
+                div().ml_3().text_color(danger).overflow_hidden().whitespace_nowrap().child(e)
             })))
             .child(div().flex().items_center().gap_4().children(indent).children(language).children(position))
     }
@@ -383,7 +443,7 @@ impl Workspace {
         }
     }
 
-    /// ctrl-alt-`: the terminal goes to the folder of the file being edited, and
+    /// alt-t: the terminal goes to the folder of the file being edited, and
     /// gets the focus.
     fn terminal_to_file_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let folder = self
@@ -421,6 +481,8 @@ impl Workspace {
             c("Supprimer la ligne", Box::new(DeleteLine)),
             c("Sélectionner la ligne", Box::new(SelectLine)),
             c("Sélectionner l'occurrence suivante", Box::new(SelectNextOccurrence)),
+            c("Ouvrir les réglages (settings.toml)", Box::new(OpenSettings)),
+            c("Ouvrir les raccourcis (keymap.toml)", Box::new(OpenKeymap)),
             c("Quitter", Box::new(Quit)),
         ]
     }
@@ -552,6 +614,12 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &OpenFileFinder, window, cx| this.open_palette("", window, cx)))
             .on_action(cx.listener(|this, _: &OpenCommands, window, cx| this.open_palette(">", window, cx)))
             .on_action(cx.listener(|this, _: &GoToLine, window, cx| this.open_palette(":", window, cx)))
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
+                this.open_file(config::config_dir().join("settings.toml"), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenKeymap, window, cx| {
+                this.open_file(config::config_dir().join("keymap.toml"), window, cx)
+            }))
             .on_action(cx.listener(|this, _: &FocusExplorer, window, cx| {
                 this.focus_explorer(window, cx)
             }))
@@ -1006,5 +1074,32 @@ mod tests {
         assert!(found(Box::new(crate::editor_panel::ToggleComment), cx));
         assert!(found(Box::new(crate::editor_panel::MoveLineDown), cx));
         assert!(found(Box::new(crate::editor_panel::DuplicateLine), cx));
+    }
+
+    #[gpui_kit::test]
+    fn keymap_toml_adds_and_disables_shortcuts(cx: &mut TestAppContext) {
+        let (workspace, cx) = open(cx);
+        let user = crate::config::parse_keymap(
+            "[global]\n\"ctrl-k ctrl-o\" = \"feather::OpenFileFinder\"\n\"ctrl-p\" = \"\"\n",
+        )
+        .unwrap();
+        cx.update(|_, cx| crate::config::apply_keymap(&user, cx)).unwrap();
+
+        // The default ctrl-p is disabled...
+        cx.simulate_keystrokes("ctrl-p");
+        assert!(!palette_open(&workspace, cx));
+        // ...and the new chord opens the file finder.
+        cx.simulate_keystrokes("ctrl-k ctrl-o");
+        assert!(palette_open(&workspace, cx));
+        cx.simulate_keystrokes("escape");
+
+        // A reload replaces the user's bindings: ctrl-p is back.
+        cx.update(|_, cx| crate::config::apply_keymap(&[], cx)).unwrap();
+        cx.simulate_keystrokes("ctrl-p");
+        assert!(palette_open(&workspace, cx));
+        // An unknown action is reported, not applied.
+        let bad = crate::config::parse_keymap("[global]\n\"ctrl-u\" = \"feather::Nope\"\n").unwrap();
+        let err = cx.update(|_, cx| crate::config::apply_keymap(&bad, cx)).unwrap_err();
+        assert!(err.contains("feather::Nope"), "{err}");
     }
 }

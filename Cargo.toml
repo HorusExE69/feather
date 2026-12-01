@@ -21,6 +21,9 @@ gpui-kit = { version = "=0.11.0", features = [
 ] }
 alacritty_terminal = "=0.26.0"
 futures = "0.3"
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+dirs = "6"
 
 # A local copy with one change (no indent guide at column 0); see vendor/PATCHES.md.
 [patch.crates-io]

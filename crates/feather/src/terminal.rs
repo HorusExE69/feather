@@ -24,10 +24,8 @@ use gpui_kit::{
     *,
 };
 
-use crate::perf;
+use crate::{config::Settings, perf};
 
-const FONT_FAMILY: &str = "JetBrainsMono Nerd Font";
-const FONT_SIZE: f32 = 13.;
 const LINE_HEIGHT: f32 = 1.35;
 const PADDING_X: f32 = 8.;
 
@@ -68,14 +66,14 @@ fn window_size(size: GridSize, cell: Size<Pixels>) -> WindowSize {
     }
 }
 
-fn measure_cell(window: &mut Window) -> Size<Pixels> {
+fn measure_cell(family: &SharedString, font_size: f32, window: &mut Window) -> Size<Pixels> {
     let text_system = window.text_system();
-    let font_id = text_system.resolve_font(&font(FONT_FAMILY));
+    let font_id = text_system.resolve_font(&font(family.clone()));
     let width = text_system
-        .advance(font_id, px(FONT_SIZE), 'm')
+        .advance(font_id, px(font_size), 'm')
         .map(|a| a.width)
-        .unwrap_or(px(FONT_SIZE * 0.6));
-    size(width, px((FONT_SIZE * LINE_HEIGHT).round()))
+        .unwrap_or(px(font_size * 0.6));
+    size(width, px((font_size * LINE_HEIGHT).round()))
 }
 
 pub struct TerminalPanel {
@@ -87,6 +85,8 @@ pub struct TerminalPanel {
     wsl: bool,
     size: GridSize,
     cell: Size<Pixels>,
+    font_family: SharedString,
+    font_size: f32,
     scroll_remainder: f32,
     title: SharedString,
     /// Forwards the terminal thread's events to the UI, owned by the panel.
@@ -95,7 +95,9 @@ pub struct TerminalPanel {
 
 impl TerminalPanel {
     pub fn new(cwd: PathBuf, window: &mut Window, cx: &mut App) -> Entity<Self> {
-        let cell = measure_cell(window);
+        let settings = cx.global::<Settings>().terminal.clone();
+        let font_family: SharedString = settings.font_family.into();
+        let cell = measure_cell(&font_family, settings.font_size, window);
         cx.new(|cx| {
             let size = GridSize { cols: 80, rows: 24 };
             let (tx, mut rx) = mpsc::unbounded();
@@ -147,11 +149,28 @@ impl TerminalPanel {
                 wsl,
                 size,
                 cell,
+                font_family,
+                font_size: settings.font_size,
                 scroll_remainder: 0.,
                 title: "Terminal".into(),
                 _events: events,
             }
         })
+    }
+
+    /// Follows settings.toml's [terminal] font; the grid is resized on the
+    /// next frame.
+    pub fn apply_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = cx.global::<Settings>().terminal.clone();
+        let family: SharedString = settings.font_family.into();
+        if family != self.font_family || settings.font_size != self.font_size {
+            self.cell = measure_cell(&family, settings.font_size, window);
+            self.font_family = family;
+            self.font_size = settings.font_size;
+            // Force a resize to the new cell size.
+            self.size = GridSize { cols: 0, rows: 0 };
+            cx.notify();
+        }
     }
 
     /// Moves the shell to `dir`: clears the line being typed, then `cd`.
@@ -247,7 +266,7 @@ impl TerminalPanel {
         let offset = content.display_offset as i32;
         let cursor = content.cursor;
         let colors = content.colors;
-        let base_font = font(FONT_FAMILY);
+        let base_font = font(self.font_family.clone());
         let mut lines: Vec<(String, Vec<TextRun>)> = vec![(String::new(), Vec::new()); rows];
 
         for indexed in content.display_iter {
@@ -531,8 +550,8 @@ impl Render for TerminalPanel {
             .px(px(PADDING_X))
             .bg(bg)
             .text_color(fg)
-            .font_family(FONT_FAMILY)
-            .text_size(px(FONT_SIZE))
+            .font_family(self.font_family.clone())
+            .text_size(px(self.font_size))
             .line_height(line_height)
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down(

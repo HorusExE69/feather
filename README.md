@@ -13,7 +13,7 @@ feather mon-projet/    # un dossier, un fichier, ou rien pour le dossier courant
 | Raccourci | Action |
 |---|---|
 | ``ctrl-` `` | aller dans le terminal (il s'ouvre s'il était masqué) ; s'il a déjà le focus, le masquer et revenir au code |
-| `ctrl-alt-`` ` | amener le terminal dans le dossier du fichier ouvert |
+| `alt-t` | amener le terminal dans le dossier du fichier ouvert |
 | `ctrl-1` | revenir au code |
 | `ctrl-shift-e` | aller dans la liste des fichiers ; rappuyer revient au code |
 | `ctrl-b` | afficher ou masquer la liste des fichiers |
@@ -42,6 +42,15 @@ La fenêtre a une seule barre fine en haut (nom du projet et boutons de fenêtre
 Dans l'explorateur : un clic sur un dossier le déplie, un clic sur un fichier l'ouvre dans un onglet. Au clavier, `↑` `↓` pour se déplacer, `→` pour déplier, `←` pour replier ou remonter, `Entrée` pour ouvrir. Un `●` dans l'onglet signale un fichier pas encore enregistré.
 
 Clique dans le terminal ou la liste de fichiers pour lui donner le focus, puis utilise `ctrl-shift` et une flèche. Dans l'éditeur, `ctrl-shift-flèche` garde son rôle habituel : sélectionner mot par mot. Le glisser à la souris marche quand deux panneaux partagent la même zone : gpui-kit refuse de vider une zone en glissant son dernier panneau.
+
+## Personnaliser
+
+Au premier lancement, Feather crée deux fichiers commentés dans son dossier de config (`~/.config/feather` sous Linux, `~/Library/Application Support/feather` sous macOS, `%APPDATA%\feather` sous Windows). Ils sont rechargés dès que tu les enregistres, Feather ouvert. Une faute (clé inconnue, action inexistante) s'affiche en rouge dans la barre d'état, avec sa ligne, et la dernière config valide reste en place. La palette (`ctrl-shift-p`) les ouvre directement : « Ouvrir les réglages », « Ouvrir les raccourcis ».
+
+- **`settings.toml`** : thème (`dark`, `light` ou `system`), police et taille de l'éditeur et du terminal, taille du texte de l'interface, délai de sauvegarde automatique (`0` la désactive), indentation par langage (`python = { spaces = 4 }`, `c = { tabs = 4 }`, `default = …` pour les autres).
+- **`keymap.toml`** : tes raccourcis, par section (`[global]`, `[editor]`, `[terminal]`, `[explorer]`), au format `"touches" = "action"`. `mod` vaut Cmd sur macOS et Ctrl ailleurs ; une action vide (`""`) désactive le raccourci par défaut. Le fichier créé liste en commentaire tous les raccourcis actuels avec le nom de leur action.
+
+`FEATHER_CONFIG_DIR=/un/dossier feather` utilise un autre dossier de config.
 
 ## Mesurer les performances
 

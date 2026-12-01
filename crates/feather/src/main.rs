@@ -4,6 +4,7 @@
 //! plus `--bench` to measure the performance targets of docs/DESIGN.md.
 
 mod assets;
+mod config;
 mod edit;
 mod editor_panel;
 mod explorer;
