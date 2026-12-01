@@ -11,6 +11,7 @@ mod edit;
 mod editor_panel;
 mod explorer;
 mod fuzzy;
+mod instance;
 mod palette;
 mod perf;
 mod session;
@@ -19,12 +20,16 @@ mod skin;
 mod terminal;
 mod workspace;
 
+use std::path::PathBuf;
+
+use futures::StreamExt as _;
 use gpui_kit::*;
 
 fn main() {
     perf::mark_process_start();
 
-    let presets = config::list_presets(&config::config_dir());
+    let config_dir = config::config_dir();
+    let presets = config::list_presets(&config_dir);
     let cli::Args { path, bench, preset } = match cli::parse(std::env::args().skip(1), &presets) {
         cli::Cli::Run(args) => args,
         cli::Cli::Exit { text, code } => {
@@ -37,9 +42,23 @@ fn main() {
         }
     };
 
-    // A folder's last session (not for a file opened alone, nor --bench).
-    let (file, dir) = workspace::project_of(path.clone());
-    let saved = if file.is_none() && !bench { dir.canonicalize().ok().and_then(|d| session::load(&d)) } else { None };
+    // Feather already runs with this config and preset: it opens the path
+    // (its window comes to the front) and this launch is done.
+    let socket = if bench { None } else { instance::socket_path(&config_dir, preset.as_deref()) };
+    if let Some(socket) = &socket {
+        let target = path.clone().unwrap_or_else(|| PathBuf::from("."));
+        let request = instance::Request { path: std::path::absolute(&target).unwrap_or(target) };
+        if instance::forward(socket, &request) {
+            return;
+        }
+    }
+    // Otherwise this one takes the next launches' requests.
+    let (requests, mut incoming) = futures::channel::mpsc::unbounded::<instance::Request>();
+    let _listening = socket.as_ref().and_then(|socket| {
+        instance::listen(socket, move |request| {
+            let _ = requests.unbounded_send(request);
+        })
+    });
 
     // Without an asset source every icon (dock arrows, menus) is invisible.
     gpui_kit::application().with_assets(assets::Assets).run(move |cx| {
@@ -47,34 +66,93 @@ fn main() {
         // Before the settings load: they are read with the preset on top.
         cx.set_global(config::ActivePreset(preset));
         workspace::init(cx);
-        cx.on_window_closed(|cx, _| {
+        cx.set_global(OpenWindows(Vec::new()));
+        cx.on_window_closed(|cx, closed| {
+            cx.global_mut::<OpenWindows>().0.retain(|(window, _)| window.window_id() != closed);
             if cx.windows().is_empty() {
                 cx.quit();
             }
         })
         .detach();
 
-        let default = Bounds::centered(None, size(px(1280.), px(800.)), cx);
-        // Feather draws its own thin title bar (window buttons included) in place
-        // of the system one.
-        let mut options = gpui_kit::component::TitleBar::window_options();
-        options.window_bounds = Some(saved_bounds(saved.as_ref(), cx).unwrap_or(WindowBounds::Windowed(default)));
-        if let Some(titlebar) = options.titlebar.as_mut() {
-            titlebar.title = Some("Feather".into());
-        }
-        // Lets the desktop match the window with feather.desktop and its icon.
-        options.app_id = Some("feather".into());
-        // Without this, the desktop keeps drawing its own title bar above ours.
-        options.window_decorations = Some(WindowDecorations::Client);
-        gpui_kit::open_window(options, cx, move |window, cx| {
-            let workspace = cx.new(|cx| workspace::Workspace::new(path, bench, window, cx));
-            if let Some(saved) = saved {
-                workspace.update(cx, |w, cx| w.restore(saved, window, cx));
+        // On quit, the socket goes (a crash leaves it: the next Feather
+        // finds nobody answering on it and takes it over).
+        let socket_file = socket.clone();
+        cx.on_app_quit(move |_| {
+            if let Some(socket) = &socket_file {
+                let _ = std::fs::remove_file(socket);
             }
-            workspace
+            async {}
         })
-        .expect("failed to open window");
+        .detach();
+
+        open_project_window(path, bench, cx);
+        cx.spawn(async move |cx| {
+            while let Some(request) = incoming.next().await {
+                cx.update(|cx| open_request(request, cx));
+            }
+        })
+        .detach();
     });
+}
+
+/// The open windows and their workspaces.
+struct OpenWindows(Vec<(AnyWindowHandle, Entity<workspace::Workspace>)>);
+
+impl Global for OpenWindows {}
+
+/// Opens a window on a folder (with its last session) or a file.
+fn open_project_window(path: Option<PathBuf>, bench: bool, cx: &mut App) {
+    // A folder's last session (not for a file opened alone, nor --bench).
+    let (file, dir) = workspace::project_of(path.clone());
+    let saved = if file.is_none() && !bench { dir.canonicalize().ok().and_then(|d| session::load(&d)) } else { None };
+
+    let default = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+    // Feather draws its own thin title bar (window buttons included) in place
+    // of the system one.
+    let mut options = gpui_kit::component::TitleBar::window_options();
+    options.window_bounds = Some(saved_bounds(saved.as_ref(), cx).unwrap_or(WindowBounds::Windowed(default)));
+    if let Some(titlebar) = options.titlebar.as_mut() {
+        titlebar.title = Some("Feather".into());
+    }
+    // Lets the desktop match the window with feather.desktop and its icon.
+    options.app_id = Some("feather".into());
+    // Without this, the desktop keeps drawing its own title bar above ours.
+    options.window_decorations = Some(WindowDecorations::Client);
+    let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+        let workspace = cx.new(|cx| workspace::Workspace::new(path, bench, window, cx));
+        if let Some(saved) = saved {
+            workspace.update(cx, |w, cx| w.restore(saved, window, cx));
+        }
+        workspace
+    });
+    match opened {
+        Ok(opened) => cx.global_mut::<OpenWindows>().0.push(opened),
+        Err(e) => eprintln!("feather: could not open a window: {e}"),
+    }
+}
+
+/// A later launch's path: shown in the window of its project, brought to
+/// the front, or in a new window.
+fn open_request(request: instance::Request, cx: &mut App) {
+    let (file, dir) = workspace::project_of(Some(request.path.clone()));
+    let dir = dir.canonicalize().unwrap_or(dir);
+    let file = file.map(|f| f.canonicalize().unwrap_or(f));
+    let windows = cx.global::<OpenWindows>().0.clone();
+    let projects: Vec<(usize, PathBuf)> =
+        windows.iter().enumerate().map(|(ix, (_, workspace))| (ix, workspace.read(cx).project_root())).collect();
+    match instance::pick_window(&projects, file.as_deref(), &dir) {
+        Some(ix) => {
+            let (window, workspace) = windows[ix].clone();
+            let _ = window.update(cx, |_, window, cx| {
+                window.activate_window();
+                if let Some(file) = file {
+                    workspace.update(cx, |w, cx| w.open_file(file, window, cx));
+                }
+            });
+        }
+        None => open_project_window(Some(request.path), false, cx),
+    }
 }
 
 /// The window's saved size (and whether it was maximized), centered: the

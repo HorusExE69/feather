@@ -2,7 +2,7 @@
 
 Un éditeur de code rapide, minimaliste et entièrement personnalisable, pour Linux, macOS et Windows.
 
-> **État : étape 2 sur 6, en cours.** Feather contient un explorateur de fichiers, un éditeur en onglets avec coloration (C, C++, Python, Rust, shell, Makefile, Markdown, TOML) et sauvegarde automatique, et un terminal, dans des panneaux déplaçables. La conception complète et la feuille de route sont dans [docs/DESIGN.md](docs/DESIGN.md).
+> **État : étape 2 sur 6 terminée, l'étape 3 (autocomplétion LSP) est la prochaine.** Feather contient un explorateur de fichiers, un éditeur en onglets avec coloration (C, C++, Python, Rust, shell, Makefile, Markdown, TOML) et sauvegarde automatique, un terminal, des panneaux déplaçables, le split, une palette de commandes, des réglages modifiables depuis l'interface, des presets et la reprise de session. La conception complète et la feuille de route sont dans [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Essayer le prototype
 
@@ -60,6 +60,8 @@ La page **Réglages** (`ctrl-,`) permet de tout changer sans ouvrir ces fichiers
 
 - **`settings.toml`** : thème (`dark`, `light` ou `system`), police et taille de l'éditeur et du terminal, taille du texte de l'interface, délai de sauvegarde automatique (`0` la désactive), indentation par langage (`python = { spaces = 4 }`, `c = { tabs = 4 }`, `default = …` pour les autres).
 - **`keymap.toml`** : tes raccourcis, par section (`[global]`, `[editor]`, `[terminal]`, `[explorer]`), au format `"touches" = "action"`. `mod` vaut Cmd sur macOS et Ctrl ailleurs ; une action vide (`""`) désactive le raccourci par défaut. Le fichier créé liste en commentaire tous les raccourcis actuels avec le nom de leur action.
+
+**Une seule fenêtre par dossier.** Si Feather tourne déjà, `feather mon-projet/` (ou `feather .`) ne lance pas un second Feather : la fenêtre de ce dossier passe au premier plan, ou une nouvelle fenêtre s'ouvre dans le Feather déjà lancé (avec la session du dossier). `feather fichier.c` l'ouvre dans la fenêtre du projet qui le contient. La commande rend la main tout de suite. Un Feather lancé avec un autre preset (ou une autre config) est indépendant. Sous Windows, chaque lancement ouvre encore son propre Feather.
 
 **Reprise de session.** Rouvrir un dossier (`feather mon-projet/`, ou `feather` dedans) remet tout comme à la fermeture : les fichiers ouverts, les zones du split et leurs tailles, l'onglet affiché dans chaque zone, la ligne du curseur, le fichier qui avait le focus, la place et la taille du terminal et de la liste de fichiers, la taille de la fenêtre (ou son plein écran). Un fichier supprimé entre-temps est simplement oublié. La session s'enregistre toute seule pendant que tu travailles, dans `~/.local/state/feather/sessions/` sous Linux (le dossier de données local ailleurs) : ce n'est pas un réglage, donc pas dans le dossier de config. Ouvrir un fichier seul (`feather main.c`) n'utilise ni ne touche la session de son dossier.
 

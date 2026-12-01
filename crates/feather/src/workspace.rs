@@ -336,6 +336,11 @@ impl Workspace {
         this
     }
 
+    /// The project folder, canonical.
+    pub fn project_root(&self) -> PathBuf {
+        self.project_dir.canonicalize().unwrap_or_else(|_| self.project_dir.clone())
+    }
+
     /// Saves the session every 2 seconds when it changed, when the window
     /// closes and when Feather quits.
     fn keep_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
