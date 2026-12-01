@@ -1,18 +1,19 @@
-# Horus
+# Feather
 
 Un éditeur de code rapide, minimaliste et entièrement personnalisable, pour Linux, macOS et Windows.
 
-> **État : étape 2 sur 6, en cours.** Horus contient un explorateur de fichiers, un éditeur en onglets avec coloration (C, C++, Python, Rust, shell, Makefile, Markdown, TOML) et sauvegarde automatique, et un terminal, dans des panneaux déplaçables. La conception complète et la feuille de route sont dans [docs/DESIGN.md](docs/DESIGN.md).
+> **État : étape 2 sur 6, en cours.** Feather contient un explorateur de fichiers, un éditeur en onglets avec coloration (C, C++, Python, Rust, shell, Makefile, Markdown, TOML) et sauvegarde automatique, et un terminal, dans des panneaux déplaçables. La conception complète et la feuille de route sont dans [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Essayer le prototype
 
 ```sh
-horus mon-projet/    # un dossier, un fichier, ou rien pour le dossier courant
+feather mon-projet/    # un dossier, un fichier, ou rien pour le dossier courant
 ```
 
 | Raccourci | Action |
 |---|---|
 | ``ctrl-` `` | aller dans le terminal (il s'ouvre s'il était masqué) ; s'il a déjà le focus, le masquer et revenir au code |
+| `alt-`` ` | amener le terminal dans le dossier du fichier ouvert |
 | `ctrl-1` | revenir au code |
 | `ctrl-shift-e` | aller dans la liste des fichiers ; rappuyer revient au code |
 | `ctrl-b` | afficher ou masquer la liste des fichiers |
@@ -46,12 +47,12 @@ Clique dans le terminal ou la liste de fichiers pour lui donner le focus, puis u
 
 ```sh
 python3 tools/gen-bench-file.py /tmp/big.c 100000   # un fichier C de 100 000 lignes
-python3 tools/bench.py ./target/release/horus /tmp/big.c
+python3 tools/bench.py ./target/release/feather /tmp/big.c
 ```
 
-`horus --bench FICHIER` ouvre le fichier, le fait défiler, simule de la frappe, puis affiche chaque mesure à côté de son objectif. `tools/bench.py` le lance 5 fois et garde la médiane. Une fenêtre s'ouvre et se ferme toute seule : n'y touche pas pendant la mesure.
+`feather --bench FICHIER` ouvre le fichier, le fait défiler, simule de la frappe, puis affiche chaque mesure à côté de son objectif. `tools/bench.py` le lance 5 fois et garde la médiane. Une fenêtre s'ouvre et se ferme toute seule : n'y touche pas pendant la mesure.
 
-## Compiler Horus
+## Compiler Feather
 
 Il faut un Rust récent ([rustup](https://rustup.rs)).
 
@@ -69,7 +70,7 @@ sh tools/setup-42.sh     # une fois par poste : Rust et en-têtes X11 dans /goin
 cargo run
 ```
 
-`/goinfre` ne sert que de cache de compilation. Le Horus installé n'en dépendra pas.
+`/goinfre` ne sert que de cache de compilation. Le Feather installé n'en dépendra pas.
 
 ## Licence
 

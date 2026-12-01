@@ -1,0 +1,290 @@
+//! The palette, VSCode style, on gpui-kit's command palette:
+//!
+//! - ctrl-p: fuzzy search through the project's files;
+//! - `>` first (or ctrl-shift-p): the commands, with their shortcuts;
+//! - `:` first (or ctrl-g): go to a line.
+//!
+//! Confirming a command closes the palette, gives the focus back to where it
+//! was, and only then dispatches the action, so editor commands (toggle
+//! comment...) reach the editor.
+
+use std::path::{Path, PathBuf};
+
+use gpui_kit::{
+    component::{
+        ActiveTheme as _, IndexPath,
+        command::{Command, CommandItem, CommandState},
+        kbd::Kbd,
+    },
+    *,
+};
+
+use crate::fuzzy;
+
+/// What the palette asks the workspace to do.
+pub enum PaletteEvent {
+    OpenFile(PathBuf),
+    GoToLine(usize),
+    /// Dispatch this action once the focus is back where it was.
+    Run(Box<dyn Action>),
+    Dismissed,
+}
+
+/// A command offered in the palette.
+pub struct PaletteCommand {
+    pub label: &'static str,
+    pub action: Box<dyn Action>,
+}
+
+enum Mode {
+    Files,
+    Commands,
+    Line,
+}
+
+const MAX_RESULTS: usize = 60;
+const MAX_FILES: usize = 20_000;
+const SKIPPED_FOLDERS: &[&str] = &["target", "node_modules", "build", "dist", "__pycache__"];
+
+struct FileEntry {
+    path: PathBuf,
+    relative: String,
+    name_start: usize,
+}
+
+pub struct Palette {
+    state: Entity<CommandState>,
+    query: String,
+    files: Vec<FileEntry>,
+    commands: Vec<PaletteCommand>,
+    /// The current results: indexes into `files` or `commands`.
+    results: Vec<usize>,
+}
+
+/// Every file of the project, hidden files and build folders left out.
+fn index_files(root: &Path) -> Vec<FileEntry> {
+    let mut files = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() {
+                if !SKIPPED_FOLDERS.contains(&name.as_str()) {
+                    stack.push(path);
+                }
+            } else if let Ok(relative) = path.strip_prefix(root) {
+                let relative = relative.to_string_lossy().into_owned();
+                let name_start = relative.len() - name.len();
+                files.push(FileEntry { path, relative, name_start });
+                if files.len() >= MAX_FILES {
+                    return files;
+                }
+            }
+        }
+    }
+    files.sort_by(|a, b| a.relative.cmp(&b.relative));
+    files
+}
+
+impl Palette {
+    /// `query` starts the palette in a mode: "" for files, ">" for commands,
+    /// ":" for go to line.
+    pub fn new(
+        root: &Path,
+        commands: Vec<PaletteCommand>,
+        query: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        let files = index_files(root);
+        cx.new(|cx| {
+            let state = cx.new(|cx| CommandState::new(window, cx));
+            if !query.is_empty() {
+                state.update(cx, |s, cx| s.set_query(query, window, cx));
+            }
+            let mut this = Self { state, query: query.to_string(), files, commands, results: Vec::new() };
+            this.refresh();
+            this
+        })
+    }
+
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.state.update(cx, |s, cx| s.focus(window, cx));
+    }
+
+    fn mode(&self) -> Mode {
+        if self.query.starts_with('>') {
+            Mode::Commands
+        } else if self.query.starts_with(':') {
+            Mode::Line
+        } else {
+            Mode::Files
+        }
+    }
+
+    /// Recomputes the results for the current query, best first.
+    fn refresh(&mut self) {
+        let mut scored: Vec<(i64, usize)> = match self.mode() {
+            Mode::Files => {
+                let query = self.query.trim();
+                self.files
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, f)| fuzzy::score(query, &f.relative, f.name_start).map(|(s, _)| (s, i)))
+                    .collect()
+            }
+            Mode::Commands => {
+                let query = self.query[1..].trim();
+                self.commands
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, c)| fuzzy::score(query, c.label, 0).map(|(s, _)| (s, i)))
+                    .collect()
+            }
+            Mode::Line => vec![(0, 0)],
+        };
+        // Stable sort: equal scores keep the alphabetical (or listed) order.
+        scored.sort_by(|a, b| b.0.cmp(&a.0));
+        self.results = scored.into_iter().take(MAX_RESULTS).map(|(_, i)| i).collect();
+    }
+
+    fn line_number(&self) -> Option<usize> {
+        self.query[1..].trim().parse::<usize>().ok().filter(|&n| n > 0)
+    }
+
+    fn confirm(&mut self, index: usize, cx: &mut Context<Self>) {
+        match self.mode() {
+            Mode::Files => {
+                if let Some(file) = self.results.get(index).and_then(|&i| self.files.get(i)) {
+                    cx.emit(PaletteEvent::OpenFile(file.path.clone()));
+                }
+            }
+            Mode::Commands => {
+                if let Some(command) = self.results.get(index).and_then(|&i| self.commands.get(i)) {
+                    cx.emit(PaletteEvent::Run(command.action.boxed_clone()));
+                }
+            }
+            Mode::Line => {
+                if let Some(line) = self.line_number() {
+                    cx.emit(PaletteEvent::GoToLine(line));
+                }
+            }
+        }
+    }
+
+    fn items(&self, window: &Window, cx: &App) -> Vec<CommandItem> {
+        let muted = cx.theme().muted_foreground;
+        match self.mode() {
+            Mode::Files => self
+                .results
+                .iter()
+                .map(|&i| {
+                    let file = &self.files[i];
+                    let name: SharedString = file.relative[file.name_start..].to_string().into();
+                    let folder: SharedString = file.relative[..file.name_start].trim_end_matches('/').to_string().into();
+                    CommandItem::new().label(file.relative.clone()).child(move |_, _| {
+                        div()
+                            .flex()
+                            .items_baseline()
+                            .gap_2()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(name.clone())
+                            .child(div().text_xs().text_color(muted).child(folder.clone()))
+                    })
+                })
+                .collect(),
+            Mode::Commands => self
+                .results
+                .iter()
+                .map(|&i| {
+                    let command = &self.commands[i];
+                    let label: SharedString = command.label.into();
+                    let shortcut = Kbd::binding_for_action(command.action.as_ref(), None, window);
+                    CommandItem::new().label(command.label).child(move |_, _| {
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(label.clone())
+                            .children(shortcut.clone())
+                    })
+                })
+                .collect(),
+            Mode::Line => {
+                let label = match self.line_number() {
+                    Some(n) => format!("Aller à la ligne {n}"),
+                    None => "Tape un numéro de ligne".into(),
+                };
+                vec![CommandItem::new().label(label)]
+            }
+        }
+    }
+}
+
+impl EventEmitter<PaletteEvent> for Palette {}
+
+impl Render for Palette {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let this = cx.entity().downgrade();
+        let on_query = {
+            let this = this.clone();
+            move |query: &str, _: &mut Window, cx: &mut App| {
+                let query = query.to_string();
+                this.update(cx, |p, cx| {
+                    p.query = query;
+                    p.refresh();
+                    cx.notify();
+                })
+                .ok();
+            }
+        };
+        let on_confirm = {
+            let this = this.clone();
+            move |index: IndexPath, _: &mut Window, cx: &mut App| {
+                this.update(cx, |p, cx| p.confirm(index.row, cx)).ok();
+            }
+        };
+        let on_cancel = move |_: &mut Window, cx: &mut App| {
+            this.update(cx, |_, cx| cx.emit(PaletteEvent::Dismissed)).ok();
+        };
+        let placeholder = match self.mode() {
+            Mode::Files => "Chercher un fichier  (> commandes, : ligne)",
+            Mode::Commands => "Chercher une commande",
+            Mode::Line => "Numéro de ligne",
+        };
+        Command::new(&self.state)
+            .items(self.items(window, cx))
+            .filterable(false)
+            .placeholder(placeholder)
+            .on_query(on_query)
+            .on_confirm(on_confirm)
+            .on_cancel(on_cancel)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::index_files;
+
+    #[test]
+    fn indexing_skips_hidden_files_and_build_folders() {
+        let dir = std::env::temp_dir().join(format!("feather-test-palette-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for path in ["src/main.c", "include/libft.h", "target/debug/x", ".git/HEAD", ".hidden"] {
+            let path = dir.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+        let files: Vec<String> = index_files(&dir).into_iter().map(|f| f.relative).collect();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(files, ["include/libft.h", "src/main.c"]);
+    }
+}

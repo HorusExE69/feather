@@ -1,6 +1,6 @@
 # Patched dependencies
 
-Horus uses `[patch.crates-io]` (in the workspace `Cargo.toml`) to build a few
+Feather uses `[patch.crates-io]` (in the workspace `Cargo.toml`) to build a few
 dependencies from a local, slightly modified copy. Each copy is the exact
 published crate plus the change below, nothing else.
 
@@ -9,7 +9,7 @@ published crate plus the change below, nothing else.
 **Change:** the code editor no longer draws an indent guide at column 0
 (`src/input/editor/indent.rs`, the guide loop starts at the first tab stop).
 
-**Why:** that guide sits right at the left edge of the code, next to Horus's
+**Why:** that guide sits right at the left edge of the code, next to Feather's
 gutter separator. The two lines side by side read as a stray space before
 every indented line.
 

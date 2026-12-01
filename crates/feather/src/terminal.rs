@@ -1,4 +1,4 @@
-//! Integrated terminal: alacritty_terminal emulates, Horus draws the grid.
+//! Integrated terminal: alacritty_terminal emulates, Feather draws the grid.
 //!
 //! The PTY and the parser run on alacritty's own thread. It wakes the UI
 //! through a channel, and each frame draws the visible grid as one styled
@@ -83,6 +83,8 @@ pub struct TerminalPanel {
     term: Arc<FairMutex<Term<Proxy>>>,
     /// The shell's terminal thread; `None` in tests (see `spawn_shell`).
     pty: Option<EventLoopSender>,
+    /// The shell runs in WSL (Windows paths must be converted for `cd`).
+    wsl: bool,
     size: GridSize,
     cell: Size<Pixels>,
     scroll_remainder: f32,
@@ -106,8 +108,16 @@ impl TerminalPanel {
             // test scheduler then drops that task off the UI thread and gpui
             // aborts (seen in CI, randomly).
             let spawn_shell = !cfg!(test);
+            #[allow(unused_mut)]
+            let mut wsl = false;
             let (sender, events) = if spawn_shell {
                 let mut options = tty::Options::default();
+                // On Windows, WSL rather than PowerShell when it is installed.
+                #[cfg(windows)]
+                if let Some(shell) = wsl_shell(&cwd) {
+                    options.shell = Some(shell);
+                    wsl = true;
+                }
                 options.working_directory = Some(cwd);
                 options.env.insert("TERM".into(), "xterm-256color".into());
                 options.env.insert("COLORTERM".into(), "truecolor".into());
@@ -134,6 +144,7 @@ impl TerminalPanel {
                 focus_handle: cx.focus_handle(),
                 term,
                 pty: sender,
+                wsl,
                 size,
                 cell,
                 scroll_remainder: 0.,
@@ -141,6 +152,11 @@ impl TerminalPanel {
                 _events: events,
             }
         })
+    }
+
+    /// Moves the shell to `dir`: clears the line being typed, then `cd`.
+    pub fn cd(&self, dir: &std::path::Path) {
+        self.write(cd_command(dir, self.wsl).into_bytes());
     }
 
     fn send(&self, message: Msg) {
@@ -302,6 +318,29 @@ impl TerminalPanel {
         }
 
         lines.into_iter().map(|(t, r)| (t.into(), r)).collect()
+    }
+}
+
+/// WSL's default distribution, started in `cwd` (WSL maps Windows paths),
+/// or `None` when WSL is not installed.
+#[cfg(windows)]
+fn wsl_shell(cwd: &std::path::Path) -> Option<tty::Shell> {
+    let system = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    let wsl = std::path::Path::new(&system).join("System32").join("wsl.exe");
+    wsl.exists().then(|| {
+        tty::Shell::new(wsl.to_string_lossy().into_owned(), vec!["--cd".into(), cwd.display().to_string()])
+    })
+}
+
+/// The keystrokes that move a shell to `dir`: ctrl-u clears the line being
+/// typed, then a quoted `cd`. Under WSL, the Windows path goes through
+/// `wslpath`.
+fn cd_command(dir: &std::path::Path, wsl: bool) -> String {
+    let quoted = format!("'{}'", dir.display().to_string().replace('\'', "'\\''"));
+    if wsl {
+        format!("\x15cd \"$(wslpath -u {quoted})\"\r")
+    } else {
+        format!("\x15cd {quoted}\r")
     }
 }
 
@@ -513,5 +552,22 @@ impl Render for TerminalPanel {
                     .whitespace_nowrap()
                     .child(StyledText::new(text).with_runs(runs))
             }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::cd_command;
+
+    #[test]
+    fn cd_quotes_the_folder() {
+        assert_eq!(cd_command(Path::new("/home/me/my libft"), false), "\x15cd '/home/me/my libft'\r");
+        assert_eq!(cd_command(Path::new("/tmp/it's"), false), "\x15cd '/tmp/it'\\''s'\r");
+        assert_eq!(
+            cd_command(Path::new("C:\\Users\\me"), true),
+            "\x15cd \"$(wslpath -u 'C:\\Users\\me')\"\r"
+        );
     }
 }

@@ -1,6 +1,6 @@
-"""Run `horus --bench FILE` several times and print the median of each figure.
+"""Run `feather --bench FILE` several times and print the median of each figure.
 
-Usage: python3 tools/bench.py HORUS_BINARY FILE [FILE...] [--runs N]
+Usage: python3 tools/bench.py FEATHER_BINARY FILE [FILE...] [--runs N]
 
 A single run is noisy (other processes, caches), so every figure is the
 median over N runs (default 5). A window opens and closes on its own for

@@ -1,4 +1,4 @@
-# Horus : décisions de conception
+# Feather : décisions de conception
 
 Ce document fixe ce qui a été décidé avant d'écrire le code (session de cadrage du 30 novembre 2026). Toute nouvelle décision importante s'ajoute ici.
 
@@ -18,10 +18,10 @@ Avoir plus de fonctionnalités que VSCode n'est pas un objectif.
 | Langage et interface | Rust natif avec [gpui](https://www.gpui.rs/), via [gpui-kit](https://crates.io/crates/gpui-kit), en version figée (`=0.11.0`) et mise à jour seulement quand on le décide |
 | Panneaux | Le dock de gpui-kit : panneaux redimensionnables, déplaçables sur n'importe quel bord, découpages imbriqués, disposition enregistrée |
 | Éditeur | L'éditeur de gpui-kit : coloration Tree-sitter, buffer en rope, LSP |
-| Terminal | `alacritty_terminal`, dessiné par Horus |
+| Terminal | `alacritty_terminal`, dessiné par Feather |
 | Extensions | Lua via `mlua`, rechargées à chaud |
 | Plateformes | Linux, macOS (arm64 et Intel) et Windows, y compris tous les postes de 42 |
-| Distribution | Binaires compilés par GitHub Actions. Personne ne compile pour utiliser Horus |
+| Distribution | Binaires compilés par GitHub Actions. Personne ne compile pour utiliser Feather |
 
 ## Personnalisation
 
@@ -36,7 +36,7 @@ Le TOML porte les données, le Lua porte le comportement. Tous les fichiers sont
 | `extensions/*.lua` | Extensions |
 
 - **Disposition :** elle s'enregistre automatiquement sur chaque machine, ce n'est pas un réglage.
-- **Synchronisation :** un repo git privé, configuré dans `[sync] repo = "…"`. Horus récupère la config au lancement et envoie les changements 30 secondes après une modification. Les serveurs LSP et la disposition restent propres à chaque machine.
+- **Synchronisation :** un repo git privé, configuré dans `[sync] repo = "…"`. Feather récupère la config au lancement et envoie les changements 30 secondes après une modification. Les serveurs LSP et la disposition restent propres à chaque machine.
 - **Raccourcis par défaut :** ceux de VSCode, plus ceux qui déplacent les panneaux :
   - `ctrl-shift-flèche` (quand le terminal ou la liste de fichiers a le focus) : envoyer le panneau sur un bord (flèche du haut : au centre). Dans l'éditeur, la même combinaison sélectionne mot par mot. Pas `ctrl-alt-flèche` comme prévu au départ : GNOME s'en sert pour changer d'espace de travail. Et `ctrl-k` puis une flèche, essayé ensuite, était trop loin sous les doigts
   - `mod-k` puis `mod-flèche` : passer le focus au panneau voisin
@@ -51,12 +51,12 @@ Le TOML porte les données, le Lua porte le comportement. Tous les fichiers sont
 | C / C++ | clangd |
 | Python | basedpyright |
 | Shell | bash-language-server + shellcheck |
-| Lua (pour écrire les extensions) | lua-language-server, avec les définitions de l'API `horus.*` |
+| Lua (pour écrire les extensions) | lua-language-server, avec les définitions de l'API `feather.*` |
 | HTML / CSS (optionnel) | vscode-langservers-extracted |
 
-Les serveurs **s'installent automatiquement, sans sudo**, au premier fichier ouvert dans un langage donné. Ils vont dans le dossier de données de Horus. Les serveurs écrits en Node utilisent un Node privé, propre à Horus.
+Les serveurs **s'installent automatiquement, sans sudo**, au premier fichier ouvert dans un langage donné. Ils vont dans le dossier de données de Feather. Les serveurs écrits en Node utilisent un Node privé, propre à Feather.
 
-Un panneau « Serveurs de langage » permet d'installer, mettre à jour ou supprimer un serveur. Avec `lsp.auto_install = "ask"`, Horus demande avant chaque téléchargement.
+Un panneau « Serveurs de langage » permet d'installer, mettre à jour ou supprimer un serveur. Avec `lsp.auto_install = "ask"`, Feather demande avant chaque téléchargement.
 
 Chaque serveur installable est décrit par une recette `github`, `npm` ou `pip`. Ajouter un serveur demande quelques lignes, pas de Rust.
 
@@ -83,7 +83,7 @@ Chaque serveur installable est décrit par une recette `github`, `npm` ou `pip`.
 - recherche dans le projet, rechercher/remplacer, éditeur découpé
 - marge git et branche dans la barre d'état
 - mode zen, reprise de session, sauvegarde automatique
-- commande `horus .` / `horus fichier:ligne`
+- commande `feather .` / `feather fichier:ligne`
 - extensions 42 fournies : norminette, header 42, compteur de lignes par fonction
 
 **Raccourcis d'édition à la VSCode (étape 2, faits, `src/edit.rs`) :** `mod-/` commenter ou décommenter (`//` en C, C++ et Rust, `#` en Python, shell, Makefile et TOML), `alt-↑` `alt-↓` déplacer la ligne, `mod-shift-d` dupliquer la ligne, `mod-shift-k` supprimer la ligne, `mod-l` sélectionner la ligne, `mod-d` sélectionner l'occurrence suivante. Le multi-curseur vient de l'éditeur de gpui-kit : `shift-alt-↑` `shift-alt-↓`, comme dans VSCode sous Linux. La duplication n'est pas sur `shift-alt` (pris par le multi-curseur) ni sur `ctrl-shift-alt-↑` comme dans VSCode Linux, car GNOME s'en sert pour déplacer une fenêtre d'espace de travail. Reste `mod-g` (aller à la ligne), qui viendra avec la palette.
@@ -91,6 +91,25 @@ Chaque serveur installable est décrit par une recette `github`, `npm` ou `pip`.
 **Plus tard :** Copilot (désactivé par défaut), mode Vim, références et renommage, formatage.
 
 **Pas prévu :** débogueur pas à pas, interface git complète, minimap, fil d'Ariane, éditeur de réglages graphique, boutique d'extensions, aperçu Markdown.
+
+## Idées ajoutées le 1er décembre 2026
+
+**Faites tout de suite :**
+- **Nom :** Horus devient **Feather** (le repo GitHub est `HorusExE69/feather`). La commande courte sera `fth`, installée à côté de `feather` par `install.sh` (étape 6).
+- **Windows :** le terminal ouvre WSL (sa distribution par défaut, dans le dossier du projet) quand il est installé, PowerShell sinon.
+- **Explorateur :** une icône colorée par type de fichier (C, `.h`, C++, Python, Rust, Makefile, Markdown, shell, config, JSON, images), en glyphes Nerd Font.
+- **Indentation par défaut :** 4 espaces en Python, une tabulation de largeur 4 partout ailleurs ; la barre d'état l'affiche. Réglable par langage avec `settings.toml`.
+- **`alt-`` ` :** le terminal va dans le dossier du fichier ouvert (la ligne en cours du shell est effacée avant le `cd`) et prend le focus.
+
+**Pour plus tard, à leur étape :**
+- **Trois modes d'onglets (étape 2, avec `settings.toml`) :**
+  - normal (l'actuel) ;
+  - aperçu, comme VSCode : un clic simple ouvre le fichier en aperçu, remplacé par le prochain aperçu, jusqu'à ce qu'on le modifie ou qu'on double-clique dessus ;
+  - replié : les onglets sont réduits sur le côté, visibles au survol, et on passe de l'un à l'autre au clavier.
+- **Presets (étape 2) :** un preset est un jeu de réglages nommé (`presets/speed.toml` par exemple). Créer un preset crée automatiquement son option de ligne de commande : `fth --speed mon-projet/` ouvre avec ce preset.
+- **Flèches d'erreurs hors écran (étape 3) :** une flèche en haut de l'éditeur pour les erreurs au-dessus de la partie visible, une en bas pour celles en dessous. Plus la flèche est à droite, plus l'erreur est loin. Survol : la ligne ; une touche : le détail de l'erreur ; un clic : on y va.
+- **Extension Python qui ajoute les types (étape 4) :** ajoute automatiquement les annotations de type à un fichier Python, comme un formateur. Ce sera une extension Lua appuyée sur un outil existant (à choisir), et un bon exemple pour le SKILL.
+- **Ordre libre dans l'explorateur (étape 5) :** glisser un fichier ou un dossier pour le ranger où l'on veut. L'ordre choisi est mémorisé par dossier.
 
 ## Objectifs de performance
 
@@ -108,10 +127,10 @@ Si un objectif n'est pas tenu, on corrige avant d'ajouter des fonctionnalités.
 ## Livrables documentaires
 
 - **`README.md` :** installation, raccourcis, personnalisation, extensions, dépannage, performances mesurées.
-- **Le SKILL `horus`** (dans `.claude/skills/horus/`) : `SKILL.md`, plus `references/` (API Lua, format des thèmes, actions) et `examples/`.
-  - Les références sont générées par `horus --dump-api`, donc elles suivent le code.
-  - `horus --check <fichier>` valide une extension ou un thème sans lancer l'éditeur.
-  - `install.sh` crée un lien du SKILL vers `~/.claude/skills/horus`.
+- **Le SKILL `feather`** (dans `.claude/skills/feather/`) : `SKILL.md`, plus `references/` (API Lua, format des thèmes, actions) et `examples/`.
+  - Les références sont générées par `feather --dump-api`, donc elles suivent le code.
+  - `feather --check <fichier>` valide une extension ou un thème sans lancer l'éditeur.
+  - `install.sh` crée un lien du SKILL vers `~/.claude/skills/feather`.
 
 ## Étapes
 
@@ -121,10 +140,10 @@ Il n'y a pas de date. Chaque étape se termine par quelque chose de testable et 
 |---|---|---|
 | 0 | Mise en place : outils de compilation, compilation pour les 3 systèmes dans la CI | une fenêtre vide compile partout |
 | 1 | Prototype, avec feu vert ou arrêt : fenêtre, éditeur, terminal, panneaux déplaçables | objectifs de performance mesurés |
-| 2 | Le cœur : explorateur, onglets, `mod-p`, palette, config rechargée à chaud, thèmes, reprise de session, `horus .` | utilisable sans autocomplétion |
-| 3 | LSP : installation automatique, autocomplétion, erreurs, survol, définition | on remplace VSCode |
-| 4 | Extensions Lua : API, rechargement à chaud, extensions 42, `--check`, `--dump-api` | écrire ses propres extensions |
-| 5 | Finitions : animations (dont le déplacement des panneaux), transparence, Verdant, git, recherche, découpage, mode zen, icône | — |
+| 2 | Le cœur : explorateur, onglets, `mod-p`, palette, config rechargée à chaud, thèmes, **modes d'onglets**, **presets**, reprise de session, `feather .` | utilisable sans autocomplétion |
+| 3 | LSP : installation automatique, autocomplétion, erreurs, survol, définition, **flèches d'erreurs hors écran** | on remplace VSCode |
+| 4 | Extensions Lua : API, rechargement à chaud, extensions 42, **extension Python qui ajoute les types**, `--check`, `--dump-api` | écrire ses propres extensions |
+| 5 | Finitions : animations (dont le déplacement des panneaux), transparence, Verdant, git, recherche, découpage, mode zen, **ordre libre dans l'explorateur**, icône | — |
 | 6 | Distribution : versions automatiques, `install.sh`, installeur Windows, synchronisation, README et SKILL | installation en une commande |
 
 ## Développer sur un poste 42
@@ -137,7 +156,7 @@ sh tools/setup-42.sh     # une fois par poste, ou après un vidage de /goinfre
 cargo run
 ```
 
-Horus installé ne dépend jamais de `/goinfre`.
+Feather installé ne dépend jamais de `/goinfre`.
 
 ## Mesures
 
@@ -166,7 +185,7 @@ Mesures prises sur un poste 42 Lyon (4 cœurs, Radeon RX 470, écran 4K à 60 Hz
 
 ### Étape 2 (explorateur, onglets, habillage), 30 novembre 2026
 
-Mêmes conditions, fichier de 300 lignes, médiane de 5 lancements : lancement **258-266 ms** ✅, mémoire **126 Mo** ✅, frappe médiane **6 ms** ✅, frappe 99e centile **10,5 ms** (objectif 10 ms, contre 8,7 ms à l'étape 1). Un test A/B (retirer tour à tour la barre d'état, la barre de titre, le séparateur de marge, les décorations de fenêtre) ne désigne aucun coupable : chaque variante reste entre 10,2 et 10,9 ms. Ces mesures ont été prises pendant que la session de l'utilisateur tournait (autres fenêtres, dont une autre instance de Horus). À remesurer sur une machine au repos à l'étape 3 avant de chercher plus loin.
+Mêmes conditions, fichier de 300 lignes, médiane de 5 lancements : lancement **258-266 ms** ✅, mémoire **126 Mo** ✅, frappe médiane **6 ms** ✅, frappe 99e centile **10,5 ms** (objectif 10 ms, contre 8,7 ms à l'étape 1). Un test A/B (retirer tour à tour la barre d'état, la barre de titre, le séparateur de marge, les décorations de fenêtre) ne désigne aucun coupable : chaque variante reste entre 10,2 et 10,9 ms. Ces mesures ont été prises pendant que la session de l'utilisateur tournait (autres fenêtres, dont une autre instance de Feather). À remesurer sur une machine au repos à l'étape 3 avant de chercher plus loin.
 
 **Retours après le premier essai :**
 - Les icônes (flèches de repli, menus) étaient invisibles : il fallait enregistrer la source d'icônes de gpui-kit au démarrage.
@@ -177,7 +196,7 @@ Mêmes conditions, fichier de 300 lignes, médiane de 5 lancements : lancement *
 
 1. **gpui et gpui-kit sont en version 0.x et changent souvent** (gpui-kit sort une version par semaine). On fige les versions et on met à jour volontairement.
 2. **Le support Windows de gpui est le plus récent.** La CI compile pour les 3 systèmes depuis l'étape 0.
-3. **Le terminal est dessiné par Horus.** Le tenir à 60 images/s en 4K demande du travail.
+3. **Le terminal est dessiné par Feather.** Le tenir à 60 images/s en 4K demande du travail.
 4. **Un changement de l'API Lua casse les extensions.** L'API a donc un numéro de version dès le départ.
 5. **La taille du projet.** Aucune finition avant l'étape 3.
 6. **Pas de signature payante :** macOS et Windows affichent un avertissement au premier lancement.

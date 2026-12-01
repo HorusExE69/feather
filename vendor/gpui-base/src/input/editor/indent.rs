@@ -136,7 +136,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             let mut current_indents = vec![];
             if line.len() > 0 {
                 let indent_count = tab_size.indent_count(&line);
-                // Horus patch: no guide at column 0. It sits right at the left
+                // Feather patch: no guide at column 0. It sits right at the left
                 // edge of the code, next to the gutter separator, and reads as
                 // a stray space before every line (see vendor/PATCHES.md).
                 for offset in (tab_size.tab_size..indent_count).step_by(tab_size.tab_size) {

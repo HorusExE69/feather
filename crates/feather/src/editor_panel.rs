@@ -88,6 +88,16 @@ fn language_for(path: &Path) -> &'static str {
     }
 }
 
+/// Default indentation by language: 4 spaces in Python (PEP 8), a tab of
+/// width 4 everywhere else (the 42 norm, Makefiles). settings.toml will make
+/// it configurable.
+fn indent_for(language: &str) -> TabSize {
+    match language {
+        "python" => TabSize { tab_size: 4, hard_tabs: false },
+        _ => TabSize { tab_size: 4, hard_tabs: true },
+    }
+}
+
 impl EditorPanel {
     pub fn new(path: Option<PathBuf>, window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
@@ -101,7 +111,7 @@ impl EditorPanel {
             let state = cx.new(|cx| {
                 EditorState::new(window, cx)
                     .language(language)
-                    .tab_size(TabSize { tab_size: 4, hard_tabs: true })
+                    .tab_size(indent_for(language))
                     // Like VSCode: no soft wrap by default. Wrapping measures
                     // every line, which costs seconds on very large files.
                     .soft_wrap(false)
@@ -146,6 +156,16 @@ impl EditorPanel {
         self.path.is_none() && self.state.read(cx).value().is_empty()
     }
 
+    /// The indentation as shown in the status bar.
+    pub fn indent_label(&self) -> String {
+        let indent = indent_for(self.language);
+        if indent.hard_tabs {
+            format!("Tabulations : {}", indent.tab_size)
+        } else {
+            format!("Espaces : {}", indent.tab_size)
+        }
+    }
+
     /// The language as shown in the status bar.
     pub fn language_label(&self) -> &'static str {
         match self.language {
@@ -159,6 +179,12 @@ impl EditorPanel {
             "toml" => "TOML",
             _ => "Texte",
         }
+    }
+
+    /// ctrl-g: puts the cursor at the start of `line` (from 1).
+    pub fn go_to_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let position = gpui_kit::base::input::Position { line: line.saturating_sub(1) as u32, character: 0 };
+        self.state.update(cx, |s, cx| s.set_cursor_position(position, window, cx));
     }
 
     /// Cursor line and column, from 1.
@@ -190,7 +216,7 @@ impl EditorPanel {
                 self.dirty = false;
                 cx.notify();
             }
-            Err(err) => eprintln!("horus: could not save {}: {err}", path.display()),
+            Err(err) => eprintln!("feather: could not save {}: {err}", path.display()),
         }
     }
 
@@ -341,6 +367,14 @@ mod tests {
     use std::path::Path;
 
     use super::language_for;
+
+    #[test]
+    fn python_indents_with_spaces_everything_else_with_tabs() {
+        assert!(!super::indent_for("python").hard_tabs);
+        assert!(super::indent_for("c").hard_tabs);
+        assert!(super::indent_for("make").hard_tabs);
+        assert_eq!(super::indent_for("python").tab_size, 4);
+    }
 
     #[test]
     fn languages_follow_the_file_name() {

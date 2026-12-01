@@ -1,4 +1,4 @@
-"""Write a large, realistic C file for `horus --bench`.
+"""Write a large, realistic C file for `feather --bench`.
 
 Usage: python3 tools/gen-bench-file.py OUT.c [LINES]   (default 100000 lines)
 """

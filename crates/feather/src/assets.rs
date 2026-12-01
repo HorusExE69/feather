@@ -1,4 +1,4 @@
-//! Icons: gpui-kit's default bundle, plus the few extra Lucide icons Horus
+//! Icons: gpui-kit's default bundle, plus the few extra Lucide icons Feather
 //! uses (embedding the whole Lucide catalog would add ~7 MB to the binary).
 //! Lucide is under the ISC license, see assets/icons/LICENSE-LUCIDE.
 

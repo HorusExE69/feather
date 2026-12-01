@@ -1,5 +1,5 @@
 #!/bin/sh
-# One-time setup of the Horus build environment on a 42 machine (no sudo).
+# One-time setup of the Feather build environment on a 42 machine (no sudo).
 # Everything goes to /goinfre/$USER, a disposable cache: run this script
 # again if /goinfre was wiped or you moved to another machine.
 #
@@ -7,7 +7,7 @@
 set -eu
 
 G="/goinfre/$USER"
-D="$G/horus-deps"
+D="$G/feather-deps"
 SYS=/usr/lib/x86_64-linux-gnu
 L="$D/root$SYS"
 
@@ -35,4 +35,4 @@ ln -sfn "$SYS/libX11-xcb.so.1" "$L/libX11-xcb.so"
 ln -sfn "$SYS/libxcb-xkb.so.1" "$L/libxcb-xkb.so"
 sed -i "s|^prefix=/usr\$|prefix=$D/root/usr|" "$L"/pkgconfig/*.pc
 
-echo "Horus build environment ready. Next: . tools/env-42.sh && cargo run"
+echo "Feather build environment ready. Next: . tools/env-42.sh && cargo run"

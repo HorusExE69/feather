@@ -18,21 +18,16 @@ jobs:
           # runs on the 42 machines (22.04) and on every newer distribution.
           - name: linux-x86_64
             os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            smoke: true
-          - name: macos-arm64
+            targets: x86_64-unknown-linux-gnu
+          # One job builds both Macs (Apple Silicon and Intel, cross-compiled)
+          # and joins them into a universal binary: macOS runners are scarce,
+          # and a second job sometimes waited forever for one.
+          - name: macos-universal
             os: macos-latest
-            target: aarch64-apple-darwin
-            smoke: true
-          # Intel Macs (some 42 campuses), cross-compiled on the arm64 runner.
-          - name: macos-x86_64
-            os: macos-latest
-            target: x86_64-apple-darwin
-            smoke: false
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
           - name: windows-x86_64
             os: windows-2022
-            target: x86_64-pc-windows-msvc
-            smoke: true
+            targets: x86_64-pc-windows-msvc
 
     steps:
       - uses: actions/checkout@v4
@@ -48,14 +43,20 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.targets }}
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          key: ${{ matrix.name }}
 
       - name: Build
-        run: cargo build --release --locked --target ${{ matrix.target }}
+        shell: bash
+        run: |
+          for target in ${MATRIX_TARGETS//,/ }; do
+            cargo build --release --locked --target "$target"
+          done
+        env:
+          MATRIX_TARGETS: ${{ matrix.targets }}
 
       # Headless UI tests (simulated keyboard and focus). Linux only for now.
       - name: Test
@@ -71,15 +72,28 @@ jobs:
             exit 1
           fi
 
-      - name: Smoke test
-        if: matrix.smoke
+      - name: Collect the binary
         shell: bash
-        run: ./target/${{ matrix.target }}/release/horus --version
+        run: |
+          mkdir dist
+          case "${{ runner.os }}" in
+            macOS)
+              lipo -create -output dist/feather \
+                target/aarch64-apple-darwin/release/feather \
+                target/x86_64-apple-darwin/release/feather
+              lipo -info dist/feather ;;
+            Windows)
+              cp target/x86_64-pc-windows-msvc/release/feather.exe dist/ ;;
+            *)
+              cp target/x86_64-unknown-linux-gnu/release/feather dist/ ;;
+          esac
+
+      - name: Smoke test
+        shell: bash
+        run: ./dist/feather* --version
 
       - uses: actions/upload-artifact@v4
         with:
-          name: horus-${{ matrix.name }}
-          path: |
-            target/${{ matrix.target }}/release/horus
-            target/${{ matrix.target }}/release/horus.exe
+          name: feather-${{ matrix.name }}
+          path: dist/
           if-no-files-found: error

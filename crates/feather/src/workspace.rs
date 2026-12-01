@@ -16,18 +16,23 @@ use gpui_kit::{
 use crate::{
     editor_panel::{self, EditorPanel},
     explorer::{self, ExplorerEvent, ExplorerPanel},
+    palette::{Palette, PaletteCommand, PaletteEvent},
     perf,
     terminal::TerminalPanel,
 };
 
 actions!(
-    horus,
+    feather,
     [
         ToggleTerminal,
         ToggleExplorer,
         FocusEditor,
         FocusExplorer,
         CloseTab,
+        TerminalToFileFolder,
+        OpenFileFinder,
+        OpenCommands,
+        GoToLine,
         Quit,
         MovePanelLeft,
         MovePanelRight,
@@ -48,6 +53,11 @@ pub fn init(cx: &mut App) {
 
     cx.bind_keys([
         KeyBinding::new("ctrl-`", ToggleTerminal, None),
+        KeyBinding::new("alt-`", TerminalToFileFolder, None),
+        KeyBinding::new("ctrl-p", OpenFileFinder, None),
+        KeyBinding::new("ctrl-shift-p", OpenCommands, None),
+        // Only in the editor: in the terminal, ctrl-g cancels the shell line.
+        KeyBinding::new("ctrl-g", GoToLine, Some("EditorPanel")),
         KeyBinding::new("ctrl-b", ToggleExplorer, None),
         KeyBinding::new("ctrl-1", FocusEditor, None),
         KeyBinding::new("ctrl-shift-e", FocusExplorer, None),
@@ -97,6 +107,8 @@ pub struct Workspace {
     project_dir: PathBuf,
     project_name: SharedString,
     git_branch: Option<SharedString>,
+    /// The open palette, and where the focus goes back when it closes.
+    palette: Option<(Entity<Palette>, Option<FocusHandle>, Subscription)>,
     bench: Bench,
     _subscriptions: Vec<Subscription>,
 }
@@ -131,7 +143,7 @@ impl Workspace {
         let dock = cx.new(|cx| {
             let s = DockSkin::new(cx);
             skin = Some(s.clone());
-            DockArea::new("horus", Some(1), window, cx).with_renderer(s)
+            DockArea::new("feather", Some(1), window, cx).with_renderer(s)
         });
         // Only once the dock exists: these settings notify it.
         if let Some(skin) = skin {
@@ -171,6 +183,7 @@ impl Workspace {
             terminal_at: DockPlacement::Bottom,
             explorer_at: DockPlacement::Left,
             git_branch: git_branch(&dir),
+            palette: None,
             project_dir: dir,
             project_name,
             bench: if bench { Bench::Warmup(30) } else { Bench::Off },
@@ -207,13 +220,13 @@ impl Workspace {
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
         let editor = self.active_editor.as_ref().filter(|e| self.is_in_dock(e, cx));
-        let (language, position) = match editor {
+        let (indent, language, position) = match editor {
             Some(e) => {
                 let e = e.read(cx);
                 let (line, col) = e.cursor(cx);
-                (Some(e.language_label()), Some(format!("Ln {line}, Col {col}")))
+                (Some(e.indent_label()), Some(e.language_label()), Some(format!("Ln {line}, Col {col}")))
             }
-            None => (None, None),
+            None => (None, None, None),
         };
         div()
             .h(px(22.))
@@ -234,7 +247,7 @@ impl Workspace {
                     .child(Icon::empty().path("icons/git-branch.svg").size(px(12.)).text_color(muted))
                     .child(b)
             })))
-            .child(div().flex().items_center().gap_4().children(language).children(position))
+            .child(div().flex().items_center().gap_4().children(indent).children(language).children(position))
     }
 
     /// Remembers an editor, and which one had focus last.
@@ -369,6 +382,83 @@ impl Workspace {
         }
     }
 
+    /// alt-`: the terminal goes to the folder of the file being edited, and
+    /// gets the focus.
+    fn terminal_to_file_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let folder = self
+            .active_editor
+            .as_ref()
+            .and_then(|e| e.read(cx).path().and_then(Path::parent).map(Path::to_path_buf));
+        if let Some(folder) = folder {
+            self.terminal.read(cx).cd(&folder);
+        }
+        let terminal = self.terminal.clone();
+        self.reveal(terminal, self.terminal_at, window, cx);
+    }
+
+    /// The commands listed in the palette (ctrl-shift-p), with their actions.
+    fn palette_commands() -> Vec<PaletteCommand> {
+        use editor_panel::{
+            DeleteLine, DuplicateLine, MoveLineDown, MoveLineUp, Save, SelectLine,
+            SelectNextOccurrence, ToggleComment,
+        };
+        let c = |label, action: Box<dyn Action>| PaletteCommand { label, action };
+        vec![
+            c("Chercher un fichier", Box::new(OpenFileFinder)),
+            c("Aller à la ligne", Box::new(GoToLine)),
+            c("Enregistrer", Box::new(Save)),
+            c("Fermer l'onglet", Box::new(CloseTab)),
+            c("Afficher ou masquer le terminal", Box::new(ToggleTerminal)),
+            c("Terminal : aller dans le dossier du fichier", Box::new(TerminalToFileFolder)),
+            c("Afficher ou masquer les fichiers", Box::new(ToggleExplorer)),
+            c("Aller aux fichiers", Box::new(FocusExplorer)),
+            c("Aller au code", Box::new(FocusEditor)),
+            c("Commenter ou décommenter", Box::new(ToggleComment)),
+            c("Monter la ligne", Box::new(MoveLineUp)),
+            c("Descendre la ligne", Box::new(MoveLineDown)),
+            c("Dupliquer la ligne", Box::new(DuplicateLine)),
+            c("Supprimer la ligne", Box::new(DeleteLine)),
+            c("Sélectionner la ligne", Box::new(SelectLine)),
+            c("Sélectionner l'occurrence suivante", Box::new(SelectNextOccurrence)),
+            c("Quitter", Box::new(Quit)),
+        ]
+    }
+
+    /// Opens the palette: "" for files, ">" for commands, ":" for a line.
+    fn open_palette(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let return_focus = window.focused(cx);
+        let palette = Palette::new(&self.project_dir, Self::palette_commands(), query, window, cx);
+        let events = cx.subscribe_in(&palette, window, |this, _, event: &PaletteEvent, window, cx| {
+            this.on_palette_event(event, window, cx)
+        });
+        palette.update(cx, |p, cx| p.focus(window, cx));
+        self.palette = Some((palette, return_focus, events));
+        cx.notify();
+    }
+
+    fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, Some(focus), _)) = self.palette.take() {
+            focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn on_palette_event(&mut self, event: &PaletteEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_palette(window, cx);
+        match event {
+            PaletteEvent::OpenFile(path) => self.open_file(path.clone(), window, cx),
+            PaletteEvent::GoToLine(line) => {
+                if let Some(editor) = self.active_editor.clone().filter(|e| self.is_in_dock(e, cx)) {
+                    editor.update(cx, |e, cx| e.go_to_line(*line, window, cx));
+                    self.reveal(editor, DockPlacement::Center, window, cx);
+                }
+            }
+            // With the focus back where it was, editor commands reach the editor.
+            PaletteEvent::Run(action) => window.dispatch_action(action.boxed_clone(), cx),
+            PaletteEvent::Dismissed => {}
+        }
+    }
+
     /// ctrl-shift-e: focus the file list, or go back to the code.
     fn focus_explorer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.explorer.focus_handle(cx).contains_focused(window, cx) {
@@ -455,6 +545,12 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &FocusEditor, window, cx| this.focus_editor(window, cx)))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| this.close_tab(window, cx)))
+            .on_action(cx.listener(|this, _: &TerminalToFileFolder, window, cx| {
+                this.terminal_to_file_folder(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenFileFinder, window, cx| this.open_palette("", window, cx)))
+            .on_action(cx.listener(|this, _: &OpenCommands, window, cx| this.open_palette(">", window, cx)))
+            .on_action(cx.listener(|this, _: &GoToLine, window, cx| this.open_palette(":", window, cx)))
             .on_action(cx.listener(|this, _: &FocusExplorer, window, cx| {
                 this.focus_explorer(window, cx)
             }))
@@ -473,6 +569,26 @@ impl Render for Workspace {
             .child(title)
             .child(div().flex_1().min_h_0().child(self.dock.clone()))
             .child(status_bar)
+            .children(self.palette.as_ref().map(|(palette, _, _)| {
+                // A click outside closes it; the palette sits near the top.
+                div()
+                    .absolute()
+                    .size_full()
+                    .flex()
+                    .justify_center()
+                    .pt(px(56.))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| this.close_palette(window, cx)),
+                    )
+                    .child(
+                        div()
+                            .w(px(620.))
+                            .h_auto()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(palette.clone()),
+                    )
+            }))
             // Painted last: marks the end of each frame for the measurements.
             .child(canvas(|_, _, _| {}, |_, _, _, _| perf::frame_painted()).absolute().size_0())
     }
@@ -651,7 +767,7 @@ mod tests {
     /// A throwaway project: src/main.c and a Makefile, in a folder no other
     /// test uses (tests run in parallel and delete their folder at the end).
     fn project(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("horus-test-workspace-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("feather-test-workspace-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("src/main.c"), "int main(void)\n{\n}\n").unwrap();
@@ -819,6 +935,60 @@ mod tests {
         assert_eq!(text(cx), "int main(void)\nint main(void)\n{\n}\n");
         cx.simulate_keystrokes("ctrl-shift-k");
         assert_eq!(text(cx), original);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn palette_open(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+        cx.update(|_, cx| workspace.read(cx).palette.is_some())
+    }
+
+    #[gpui_kit::test]
+    fn ctrl_p_finds_and_opens_a_file(cx: &mut TestAppContext) {
+        let dir = project("palette-files");
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.simulate_keystrokes("ctrl-p");
+        assert!(palette_open(&workspace, cx));
+        cx.simulate_input("main");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(!palette_open(&workspace, cx));
+        assert_eq!(open_editors(&workspace, cx), ["main.c"]);
+        assert_eq!(focused(&workspace, cx), "editor");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn palette_commands_reach_the_editor_and_ctrl_g_goes_to_a_line(cx: &mut TestAppContext) {
+        let dir = project("palette-commands");
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| w.open_file(dir.join("src/main.c"), window, cx))
+        });
+        let editor = cx.update(|_, cx| workspace.read(cx).active_editor.clone().unwrap());
+        let text = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| editor.read(cx).state.read(cx).value().to_string())
+        };
+
+        // A command run from the palette acts on the editor that had focus.
+        cx.simulate_keystrokes("ctrl-shift-p");
+        cx.simulate_input("commenter");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(text(cx), "// int main(void)\n{\n}\n");
+
+        // ctrl-g 3: the cursor goes to line 3.
+        cx.simulate_keystrokes("ctrl-g");
+        cx.simulate_input("3");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| editor.read(cx).cursor(cx)), (3, 1));
+
+        // Escape closes the palette and gives the focus back.
+        cx.simulate_keystrokes("ctrl-p");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(!palette_open(&workspace, cx));
+        assert_eq!(focused(&workspace, cx), "editor");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

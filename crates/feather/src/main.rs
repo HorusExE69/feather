@@ -1,4 +1,4 @@
-//! Horus: a fast, minimalist and fully customizable code editor.
+//! Feather: a fast, minimalist and fully customizable code editor.
 //!
 //! Step 1 prototype: an editor, a terminal and a file list in movable panels,
 //! plus `--bench` to measure the performance targets of docs/DESIGN.md.
@@ -7,6 +7,8 @@ mod assets;
 mod edit;
 mod editor_panel;
 mod explorer;
+mod fuzzy;
+mod palette;
 mod perf;
 mod terminal;
 mod workspace;
@@ -24,7 +26,7 @@ fn main() {
         match arg.as_str() {
             // Lets CI check that the binary starts without a display.
             "--version" | "-V" => {
-                println!("horus {}", env!("CARGO_PKG_VERSION"));
+                println!("feather {}", env!("CARGO_PKG_VERSION"));
                 return;
             }
             "--bench" => bench = true,
@@ -44,15 +46,15 @@ fn main() {
         .detach();
 
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
-        // Horus draws its own thin title bar (window buttons included) in place
+        // Feather draws its own thin title bar (window buttons included) in place
         // of the system one.
         let mut options = gpui_kit::component::TitleBar::window_options();
         options.window_bounds = Some(WindowBounds::Windowed(bounds));
         if let Some(titlebar) = options.titlebar.as_mut() {
-            titlebar.title = Some("Horus".into());
+            titlebar.title = Some("Feather".into());
         }
-        // Lets the desktop match the window with horus.desktop and its icon.
-        options.app_id = Some("horus".into());
+        // Lets the desktop match the window with feather.desktop and its icon.
+        options.app_id = Some("feather".into());
         // Without this, the desktop keeps drawing its own title bar above ours.
         options.window_decorations = Some(WindowDecorations::Client);
         gpui_kit::open_window(options, cx, move |window, cx| {

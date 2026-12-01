@@ -107,7 +107,7 @@ fn percentile(sorted: &[Duration], p: f64) -> Duration {
 /// Prints the benchmark report, each figure next to its target.
 pub fn report(idle_rss: Option<f64>) -> String {
     let s = STATE.lock().unwrap();
-    let mut out = String::from("\nHorus benchmark\n===============\n");
+    let mut out = String::from("\nFeather benchmark\n===============\n");
     let mut line = |label: &str, value: String, target: &str, ok: bool| {
         out.push_str(&format!(
             "{:<4} {label:<36} {value:>14}   (target {target})\n",

@@ -55,6 +55,34 @@ pub struct ExplorerPanel {
 }
 
 const ROW_HEIGHT: f32 = 24.;
+/// File type icons are Nerd Font glyphs (the same family as the code).
+const ICON_FONT: &str = "JetBrainsMono Nerd Font";
+
+/// The Nerd Font glyph and color for a file or folder; `None` means the
+/// theme's muted color.
+fn file_icon(name: &str, is_dir: bool, expanded: bool) -> (char, Option<u32>) {
+    if is_dir {
+        return (if expanded { '\u{e5fe}' } else { '\u{e5ff}' }, Some(0x6f9fd8));
+    }
+    if name == "Makefile" || name == "makefile" || name.ends_with(".mk") {
+        return ('\u{e673}', Some(0x8a9aa8));
+    }
+    let extension = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    match extension.as_str() {
+        "c" => ('\u{e61e}', Some(0x599eff)),
+        "h" => ('\u{f0fd}', Some(0xa074c4)),
+        "cpp" | "cc" | "cxx" | "hpp" | "hh" => ('\u{e61d}', Some(0xf34b7d)),
+        "py" => ('\u{e73c}', Some(0xf5c542)),
+        "rs" => ('\u{e7a8}', Some(0xdea584)),
+        "md" => ('\u{e73e}', Some(0x519aba)),
+        "sh" | "bash" | "zsh" => ('\u{e795}', Some(0x89e051)),
+        "toml" | "yaml" | "yml" | "ini" | "cfg" | "conf" => ('\u{e615}', Some(0x9da5b4)),
+        "json" => ('\u{e60b}', Some(0xcbcb41)),
+        "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" => ('\u{f1c5}', Some(0xa074c4)),
+        "lock" => ('\u{f023}', Some(0x9da5b4)),
+        _ => ('\u{f15b}', None),
+    }
+}
 const INDENT: f32 = 12.;
 
 /// Entries of a folder: folders first, then files, case-insensitive,
@@ -192,12 +220,23 @@ impl ExplorerPanel {
         let row = &self.rows[ix];
         let is_selected = ix == self.selected;
         let is_active = self.active_file.as_ref() == Some(&row.path);
-        let icon = match (row.is_dir, self.expanded.contains(&row.path)) {
-            (true, true) => IconName::ChevronDown,
-            (true, false) => IconName::ChevronRight,
-            (false, _) => IconName::File,
-        };
+        let expanded = row.is_dir && self.expanded.contains(&row.path);
         let (muted, hover, active_bg) = (theme.muted_foreground, theme.list_hover, theme.list_active);
+        let (glyph, color) = file_icon(&row.name, row.is_dir, expanded);
+        let color = color.map(|c| Hsla::from(rgb(c))).unwrap_or(muted);
+        // Folders get a chevron; files keep its place so names line up.
+        let chevron = div().w(px(14.)).flex_none().children(row.is_dir.then(|| {
+            let chevron = if expanded { IconName::ChevronDown } else { IconName::ChevronRight };
+            Icon::new(chevron).size(px(14.)).text_color(muted)
+        }));
+        let icon = div()
+            .w(px(16.))
+            .flex_none()
+            .flex()
+            .justify_center()
+            .font_family(ICON_FONT)
+            .text_color(color)
+            .child(SharedString::from(glyph.to_string()));
 
         div()
             .id(ix)
@@ -207,14 +246,15 @@ impl ExplorerPanel {
             .pr_2()
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(px(4.))
             .whitespace_nowrap()
             .overflow_hidden()
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .when(is_active, move |d| d.bg(active_bg.opacity(0.6)))
             .when(is_selected && focused, move |d| d.bg(active_bg))
-            .child(Icon::new(icon).size(px(14.)).text_color(muted))
+            .child(chevron)
+            .child(icon)
             .child(row.name.clone())
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.focus_handle.focus(window, cx);
@@ -296,8 +336,19 @@ mod tests {
     use super::read_folder;
 
     #[test]
+    fn icons_follow_the_file_type() {
+        use super::file_icon;
+        assert_eq!(file_icon("main.c", false, false).0, '\u{e61e}');
+        assert_eq!(file_icon("libft.h", false, false).0, '\u{f0fd}');
+        assert_eq!(file_icon("Makefile", false, false).0, '\u{e673}');
+        assert_eq!(file_icon("a.PY", false, false).0, '\u{e73c}', "extensions ignore case");
+        assert_eq!(file_icon("notes", false, false), ('\u{f15b}', None));
+        assert_ne!(file_icon("src", true, true).0, file_icon("src", true, false).0);
+    }
+
+    #[test]
     fn folders_come_first_and_hidden_files_are_left_out() {
-        let dir = std::env::temp_dir().join(format!("horus-test-read-folder-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("feather-test-read-folder-{}", std::process::id()));
         fs::create_dir_all(dir.join("src")).unwrap();
         fs::write(dir.join("Makefile"), "").unwrap();
         fs::write(dir.join("a.c"), "").unwrap();
