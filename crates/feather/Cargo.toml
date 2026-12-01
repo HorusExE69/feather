@@ -13,5 +13,9 @@ toml.workspace = true
 toml_edit.workspace = true
 dirs.workspace = true
 
+# tcgetpgrp: whether the shell or a program it runs has the terminal.
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

@@ -371,7 +371,29 @@ pub fn ensure_files(dir: &Path, cx: &App) -> std::io::Result<()> {
         std::fs::create_dir_all(&themes)?;
         std::fs::write(themes.join("verdant.toml"), BUILTIN_THEMES[0])?;
     }
+    update_verdant_copy(&themes, PREVIOUS_VERDANTS)
+}
+
+/// The copy has Verdant's name, so it replaces the built-in theme: an
+/// untouched copy of an older Verdant would keep its old colors forever.
+/// Brought up to date, unless it was edited.
+fn update_verdant_copy(themes: &Path, previous: &[u64]) -> std::io::Result<()> {
+    let copy = themes.join("verdant.toml");
+    if std::fs::read(&copy).is_ok_and(|text| previous.contains(&fingerprint(&text))) {
+        std::fs::write(&copy, BUILTIN_THEMES[0])?;
+    }
     Ok(())
+}
+
+/// The fingerprints of the earlier built-in Verdants. When changing
+/// themes/verdant.toml, add the old file's fingerprint here.
+const PREVIOUS_VERDANTS: &[u64] = &[
+    0x214c_846a_67c4_3400, // 76bc3b3: the first one (invisible selection)
+];
+
+/// FNV-1a: stable from one Rust version to the next, unlike std's hasher.
+fn fingerprint(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3))
 }
 
 /// The last problem found in each file, shown in the status bar until fixed.
@@ -803,6 +825,24 @@ mod tests {
     fn zoom_adds_to_the_code_only() {
         let s = Settings::parse("[editor]\nfont_size = 13\n[terminal]\nfont_size = 12\n[ui]\nzoom = 2\n").unwrap();
         assert_eq!((s.editor_font_size(), s.terminal_font_size()), (15., 12.), "only the code zooms");
+    }
+
+    #[test]
+    fn an_untouched_old_verdant_copy_is_updated_and_an_edited_one_kept() {
+        assert!(!PREVIOUS_VERDANTS.contains(&fingerprint(BUILTIN_THEMES[0].as_bytes())), "the current one is not old");
+        let dir = std::env::temp_dir().join(format!("feather-test-verdant-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let copy = dir.join("verdant.toml");
+        let previous = [fingerprint(b"an older verdant")];
+
+        std::fs::write(&copy, "an older verdant").unwrap();
+        update_verdant_copy(&dir, &previous).unwrap();
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), BUILTIN_THEMES[0], "an untouched copy is updated");
+
+        std::fs::write(&copy, "an older verdant, edited").unwrap();
+        update_verdant_copy(&dir, &previous).unwrap();
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "an older verdant, edited", "an edited copy is kept");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

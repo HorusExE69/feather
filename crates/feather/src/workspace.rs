@@ -8,6 +8,7 @@ use std::{
 };
 
 use gpui_kit::{
+    base::actions::{SelectDown, SelectUp},
     component::{
         ActiveTheme as _, Icon, TitleBar,
         dock::{
@@ -101,6 +102,15 @@ pub fn init(cx: &mut App) {
             KeyBinding::new("ctrl-shift-up", MovePanelCenter, Some(context)),
         ]);
     }
+    cx.bind_keys([
+        // gpui-kit sends Tab to the next focusable element everywhere; in the
+        // terminal it belongs to the shell (completion).
+        KeyBinding::new("tab", NoAction, Some("Terminal")),
+        KeyBinding::new("shift-tab", NoAction, Some("Terminal")),
+        // In the palette (ctrl-p, ctrl-shift-p), Tab walks the results.
+        KeyBinding::new("tab", SelectDown, Some("Command")),
+        KeyBinding::new("shift-tab", SelectUp, Some("Command")),
+    ]);
     cx.on_action(|_: &Quit, cx| cx.quit());
 
     // Every binding so far is the base that keymap.toml adds to.
@@ -148,6 +158,8 @@ pub struct Workspace {
     /// after switching files from the keyboard.
     strip_hovered: bool,
     strip_flash_until: Option<Instant>,
+    /// A short message in the status bar, until the given instant.
+    notice: Option<(SharedString, Instant)>,
     bench: Bench,
     _subscriptions: Vec<Subscription>,
 }
@@ -228,6 +240,7 @@ impl Workspace {
             tab_mode,
             strip_hovered: false,
             strip_flash_until: None,
+            notice: None,
             project_dir: dir,
             project_name,
             bench: if bench { Bench::Warmup(30) } else { Bench::Off },
@@ -371,6 +384,7 @@ impl Workspace {
         let (muted, border, danger) = (theme.muted_foreground, theme.border, theme.danger);
         let config_error: Option<SharedString> =
             cx.try_global::<config::ConfigErrors>().and_then(|e| e.first()).map(|e| e.to_string().into());
+        let notice = self.notice.as_ref().filter(|(_, until)| Instant::now() < *until).map(|(text, _)| text.clone());
         let editor = self.active_editor.as_ref().filter(|e| self.is_in_dock(e, cx));
         let (indent, language, position) = match editor {
             Some(e) => {
@@ -401,7 +415,7 @@ impl Workspace {
             })).children(config_error.map(|e| {
                 // A mistake in settings.toml or keymap.toml, until it is fixed.
                 div().ml_3().text_color(danger).overflow_hidden().whitespace_nowrap().child(e)
-            })))
+            })).children(notice.map(|n| div().ml_3().overflow_hidden().whitespace_nowrap().child(n))))
             .child(div().flex().items_center().gap_4().children(indent).children(language).children(position))
     }
 
@@ -688,10 +702,25 @@ impl Workspace {
             .as_ref()
             .and_then(|e| e.read(cx).path().and_then(Path::parent).map(Path::to_path_buf));
         if let Some(folder) = folder {
-            self.terminal.read(cx).cd(&folder);
+            let typed = self.terminal.update(cx, |t, cx| t.cd(&folder, cx));
+            if !typed {
+                self.show_notice("Un programme tourne dans le terminal : pas de cd", cx);
+            }
         }
         let terminal = self.terminal.clone();
         self.reveal(terminal, self.terminal_at, window, cx);
+    }
+
+    /// Shows `text` in the status bar for a few seconds.
+    fn show_notice(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let delay = Duration::from_secs(4);
+        self.notice = Some((text.into(), Instant::now() + delay));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay + Duration::from_millis(50)).await;
+            this.update(cx, |_: &mut Self, cx| cx.notify()).ok();
+        })
+        .detach();
     }
 
     /// Every action whose shortcut the settings page lets you change: the
@@ -1287,6 +1316,66 @@ mod tests {
         assert!(!palette_open(&workspace, cx));
         assert_eq!(open_editors(&workspace, cx), ["main.c"]);
         assert_eq!(focused(&workspace, cx), "editor");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn tab_walks_the_palette_results(cx: &mut TestAppContext) {
+        let dir = project("palette-tab");
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.simulate_keystrokes("ctrl-p");
+        let selected = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let w = workspace.read(cx);
+                w.palette.as_ref().and_then(|(p, _, _)| p.read(cx).selected(cx))
+            })
+        };
+        assert_eq!(selected(cx), Some(0));
+        cx.simulate_keystrokes("tab");
+        assert_eq!(selected(cx), Some(1), "tab goes to the next result");
+        cx.simulate_keystrokes("shift-tab");
+        assert_eq!(selected(cx), Some(0), "shift-tab goes back");
+        assert!(palette_open(&workspace, cx), "and the palette stays open");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn tab_in_the_terminal_goes_to_the_shell(cx: &mut TestAppContext) {
+        let (workspace, cx) = open(cx);
+        cx.simulate_keystrokes("ctrl-`");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("tab shift-tab");
+        cx.run_until_parked();
+        assert_eq!(focused(&workspace, cx), "terminal", "tab does not move the focus away");
+        let written = cx.update(|_, cx| workspace.read(cx).terminal.read(cx).written.borrow().clone());
+        assert_eq!(written, b"\t\x1b[Z", "for the shell's completion");
+    }
+
+    #[gpui_kit::test]
+    fn alt_t_types_cd_at_the_prompt_only(cx: &mut TestAppContext) {
+        let dir = project("alt-t");
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("src/main.c"), window, cx)));
+        let written = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let w = workspace.read(cx);
+                let t = w.terminal.read(cx);
+                let bytes = std::mem::take(&mut *t.written.borrow_mut());
+                String::from_utf8(bytes).unwrap()
+            })
+        };
+        cx.simulate_keystrokes("alt-t");
+        cx.run_until_parked();
+        assert_eq!(written(cx), format!("\x05\x15 cd '{}'\r", dir.join("src").display()));
+        assert_eq!(focused(&workspace, cx), "terminal");
+
+        // A full-screen program (vim, less...) has the terminal: no cd typed
+        // into it, a word in the status bar instead.
+        cx.update(|_, cx| workspace.read(cx).terminal.read(cx).feed(b"\x1b[?1049h"));
+        cx.simulate_keystrokes("ctrl-1 alt-t");
+        cx.run_until_parked();
+        assert_eq!(written(cx), "");
+        assert!(cx.update(|_, cx| workspace.read(cx).notice.is_some()));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

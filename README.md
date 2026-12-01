@@ -13,13 +13,14 @@ feather mon-projet/    # un dossier, un fichier, ou rien pour le dossier courant
 | Raccourci | Action |
 |---|---|
 | ``ctrl-` `` | aller dans le terminal (il s'ouvre s'il était masqué) ; s'il a déjà le focus, le masquer et revenir au code |
-| `alt-t` | amener le terminal dans le dossier du fichier ouvert |
+| `alt-t` | amener le terminal dans le dossier du fichier ouvert (seulement si le shell attend une commande : pendant vim, make ou un programme, rien n'est tapé et la barre d'état le dit) |
 | `ctrl-1` | revenir au code |
 | `ctrl-shift-e` | aller dans la liste des fichiers ; rappuyer revient au code |
 | `ctrl-b` | afficher ou masquer la liste des fichiers |
 | `ctrl-shift-←` `→` `↓` | envoyer le panneau actif (terminal ou fichiers) à gauche, à droite, en bas |
 | `ctrl-shift-↑` | envoyer le panneau actif au centre, en onglet à côté de l'éditeur |
 | `ctrl-shift-v` | coller dans le terminal |
+| `tab` | dans le terminal, la complétion du shell ; dans la palette (`ctrl-p`, `ctrl-shift-p`), résultat suivant (`shift-tab` : précédent) |
 | `ctrl-tab` / `ctrl-shift-tab` | fichier ouvert suivant / précédent (aussi `ctrl-pagedown` / `ctrl-pageup`) |
 | `ctrl-w` | fermer l'onglet du fichier (enregistré avant fermeture ; dans le terminal, `ctrl-w` reste au shell) |
 | `ctrl-s` | enregistrer (de toute façon, un fichier modifié s'enregistre tout seul une seconde après la dernière frappe) |

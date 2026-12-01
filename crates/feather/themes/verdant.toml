@@ -17,11 +17,14 @@ border = "#2e2833"
 caret = "#f2a7c3"
 ring = "#b9a7e8"
 overlay = "#0d0b1080"
-"selection.background" = "#3d304899"
+# Selected text: lavender, see-through enough to read what it covers.
+"selection.background" = "#b9a7e855"
 
 "muted.background" = "#252029"
 "muted.foreground" = "#9b91a5"
-"accent.background" = "#2a2430"
+# The highlighted row of the palette and of menus: clearly apart from
+# the popover background.
+"accent.background" = "#4a3d5a"
 "accent.foreground" = "#f5eaf0"
 "primary.background" = "#a8dcc5"
 "primary.foreground" = "#1b1720"

@@ -76,6 +76,15 @@ fn measure_cell(family: &SharedString, font_size: f32, window: &mut Window) -> S
     size(width, px((font_size * LINE_HEIGHT).round()))
 }
 
+/// The shell's process id and the terminal's master side: the terminal
+/// tells which process group has it (the shell at its prompt, or a program
+/// the shell started).
+#[cfg(unix)]
+struct ShellProcess {
+    master: std::fs::File,
+    pid: i32,
+}
+
 pub struct TerminalPanel {
     focus_handle: FocusHandle,
     term: Arc<FairMutex<Term<Proxy>>>,
@@ -83,6 +92,12 @@ pub struct TerminalPanel {
     pty: Option<EventLoopSender>,
     /// The shell runs in WSL (Windows paths must be converted for `cd`).
     wsl: bool,
+    /// The shell's process, to tell it from a program it runs.
+    #[cfg(unix)]
+    shell: Option<ShellProcess>,
+    /// What was sent to the shell, for the tests (which have none).
+    #[cfg(test)]
+    pub(crate) written: std::cell::RefCell<Vec<u8>>,
     size: GridSize,
     cell: Size<Pixels>,
     font_family: SharedString,
@@ -112,6 +127,8 @@ impl TerminalPanel {
             let spawn_shell = !cfg!(test);
             #[allow(unused_mut)]
             let mut wsl = false;
+            #[cfg(unix)]
+            let mut shell = None;
             let (sender, events) = if spawn_shell {
                 let mut options = tty::Options::default();
                 // On Windows, WSL rather than PowerShell when it is installed.
@@ -125,6 +142,14 @@ impl TerminalPanel {
                 options.env.insert("COLORTERM".into(), "truecolor".into());
                 let pty = tty::new(&options, window_size(size, cell), 0)
                     .expect("failed to open a pseudo-terminal");
+                #[cfg(unix)]
+                {
+                    shell = pty
+                        .file()
+                        .try_clone()
+                        .ok()
+                        .map(|master| ShellProcess { master, pid: pty.child().id() as i32 });
+                }
                 let event_loop = EventLoop::new(term.clone(), proxy, pty, false, false)
                     .expect("failed to start the terminal");
                 let sender = event_loop.channel();
@@ -147,6 +172,10 @@ impl TerminalPanel {
                 term,
                 pty: sender,
                 wsl,
+                #[cfg(unix)]
+                shell,
+                #[cfg(test)]
+                written: Default::default(),
                 size,
                 cell,
                 font_family,
@@ -174,8 +203,42 @@ impl TerminalPanel {
     }
 
     /// Moves the shell to `dir`: clears the line being typed, then `cd`.
-    pub fn cd(&self, dir: &std::path::Path) {
+    /// Only when the shell is at its prompt: typed into vim, make or a
+    /// Python prompt, the command would do something else entirely. Returns
+    /// whether it was typed.
+    pub fn cd(&mut self, dir: &std::path::Path, cx: &mut Context<Self>) -> bool {
+        if !self.shell_at_prompt() {
+            return false;
+        }
+        self.term.lock().scroll_display(Scroll::Bottom);
         self.write(cd_command(dir, self.wsl).into_bytes());
+        cx.notify();
+        true
+    }
+
+    /// Runs `bytes` through the terminal as if the shell had printed them.
+    #[cfg(test)]
+    pub(crate) fn feed(&self, bytes: &[u8]) {
+        let mut parser: alacritty_terminal::vte::ansi::Processor = Default::default();
+        parser.advance(&mut *self.term.lock(), bytes);
+    }
+
+    /// Whether what is typed reaches the shell itself rather than a program
+    /// it runs (full screen like vim or less, or not like make or python).
+    fn shell_at_prompt(&self) -> bool {
+        if self.term.lock().mode().contains(TermMode::ALT_SCREEN) {
+            return false;
+        }
+        #[cfg(unix)]
+        if let Some(shell) = &self.shell {
+            use std::os::fd::AsRawFd as _;
+            // SAFETY: tcgetpgrp only reads which process group has the
+            // terminal; the descriptor is ours (a duplicate) and open.
+            let front = unsafe { libc::tcgetpgrp(shell.master.as_raw_fd()) };
+            // -1: this system cannot say; better a cd than none at all.
+            return front < 0 || front == shell.pid;
+        }
+        true
     }
 
     fn send(&self, message: Msg) {
@@ -185,7 +248,10 @@ impl TerminalPanel {
     }
 
     fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
-        self.send(Msg::Input(bytes.into()));
+        let bytes = bytes.into();
+        #[cfg(test)]
+        self.written.borrow_mut().extend_from_slice(&bytes);
+        self.send(Msg::Input(bytes));
     }
 
     fn on_term_event(&mut self, event: TermEvent, cx: &mut Context<Self>) {
@@ -351,15 +417,17 @@ fn wsl_shell(cwd: &std::path::Path) -> Option<tty::Shell> {
     })
 }
 
-/// The keystrokes that move a shell to `dir`: ctrl-u clears the line being
-/// typed, then a quoted `cd`. Under WSL, the Windows path goes through
-/// `wslpath`.
+/// The keystrokes that move a shell to `dir`: ctrl-e then ctrl-u clear the
+/// line being typed (ctrl-u alone keeps what is after the cursor in bash),
+/// then a quoted `cd`, after a space so that shells set to (oh-my-zsh, bash
+/// on Ubuntu) leave it out of the history. Under WSL, the Windows path goes
+/// through `wslpath`.
 fn cd_command(dir: &std::path::Path, wsl: bool) -> String {
     let quoted = format!("'{}'", dir.display().to_string().replace('\'', "'\\''"));
     if wsl {
-        format!("\x15cd \"$(wslpath -u {quoted})\"\r")
+        format!("\x05\x15 cd \"$(wslpath -u {quoted})\"\r")
     } else {
-        format!("\x15cd {quoted}\r")
+        format!("\x05\x15 cd {quoted}\r")
     }
 }
 
@@ -585,11 +653,11 @@ mod tests {
 
     #[test]
     fn cd_quotes_the_folder() {
-        assert_eq!(cd_command(Path::new("/home/me/my libft"), false), "\x15cd '/home/me/my libft'\r");
-        assert_eq!(cd_command(Path::new("/tmp/it's"), false), "\x15cd '/tmp/it'\\''s'\r");
+        assert_eq!(cd_command(Path::new("/home/me/my libft"), false), "\x05\x15 cd '/home/me/my libft'\r");
+        assert_eq!(cd_command(Path::new("/tmp/it's"), false), "\x05\x15 cd '/tmp/it'\\''s'\r");
         assert_eq!(
             cd_command(Path::new("C:\\Users\\me"), true),
-            "\x15cd \"$(wslpath -u 'C:\\Users\\me')\"\r"
+            "\x05\x15 cd \"$(wslpath -u 'C:\\Users\\me')\"\r"
         );
     }
 }

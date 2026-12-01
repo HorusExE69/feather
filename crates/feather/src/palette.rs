@@ -118,6 +118,12 @@ impl Palette {
         self.state.update(cx, |s, cx| s.focus(window, cx));
     }
 
+    /// The highlighted result's row.
+    #[cfg(test)]
+    pub(crate) fn selected(&self, cx: &App) -> Option<usize> {
+        self.state.read(cx).selected_index().map(|ix| ix.row)
+    }
+
     fn mode(&self) -> Mode {
         if self.query.starts_with('>') {
             Mode::Commands
