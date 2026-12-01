@@ -15,7 +15,7 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, ElementExt as _,
         dock::{BasePanel, Panel, PanelEvent},
-        input::{Editor, EditorState, GutterStyle, InputEvent},
+        input::{Editor, EditorState, GoToDefinition, GutterStyle, InputEvent, ShowCompletions},
     },
     prelude::FluentBuilder as _,
     *,
@@ -51,6 +51,10 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-shift-k", DeleteLine, editor),
         KeyBinding::new("ctrl-l", SelectLine, editor),
         KeyBinding::new("ctrl-d", SelectNextOccurrence, editor),
+        // Language server, like VSCode (gpui-kit binds neither; ctrl-click
+        // on a name also goes to its definition).
+        KeyBinding::new("ctrl-space", ShowCompletions, editor),
+        KeyBinding::new("f12", GoToDefinition, editor),
     ]);
 }
 
@@ -140,6 +144,11 @@ impl EditorPanel {
 
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
+    }
+
+    /// Feather's name for the file's language ("c", "python"...).
+    pub fn language(&self) -> &'static str {
+        self.language
     }
 
     pub fn is_dirty(&self) -> bool {

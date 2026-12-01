@@ -1,0 +1,619 @@
+//! Language servers: autocompletion, errors, hover and go to definition
+//! through the Language Server Protocol.
+//!
+//! One server per language and project, started with the first file of
+//! its language. Each open file is a document of its server: opened, sent
+//! again 150 ms after the last keystroke (the whole text: simple, and the
+//! servers Feather uses take it fast), closed with its tab. gpui-kit's
+//! editor draws the rest (completion menu, hover, underlined errors); this
+//! module answers its questions by asking the server.
+
+pub mod rpc;
+pub mod servers;
+
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    process::{Child, Stdio},
+    rc::Rc,
+    str::FromStr as _,
+    sync::Arc,
+    time::Duration,
+};
+
+use anyhow::{Result, anyhow};
+use futures::StreamExt as _;
+use gpui_kit::{
+    component::input::{
+        CompletionProvider, DefinitionProvider, EditorState, HoverProvider, InputEditsEvent, Rope, RopeExt as _,
+        ShowDocumentHandler,
+    },
+    *,
+};
+use lsp_types::{
+    ClientCapabilities, CompletionContext, CompletionResponse, GotoDefinitionResponse, Hover, InitializeParams,
+    LocationLink, Position, PositionEncodingKind, ServerCapabilities, TextDocumentIdentifier,
+    TextDocumentPositionParams, Uri, notification, request,
+};
+use serde_json::json;
+
+use self::{
+    rpc::{Incoming, Rpc},
+    servers::ServerSpec,
+};
+
+/// The running servers, by server name and project folder.
+#[derive(Default)]
+struct Servers {
+    running: HashMap<(&'static str, PathBuf), Entity<Server>>,
+    /// Servers already reported missing, to say it once.
+    reported: HashSet<&'static str>,
+}
+
+impl Global for Servers {}
+
+/// Where to look for server programs instead of Feather's servers folder
+/// and the PATH (the tests' fake servers).
+pub struct ServersDir(pub PathBuf);
+
+impl Global for ServersDir {}
+
+/// What [`attach`] did.
+#[derive(Debug, PartialEq)]
+pub enum Attached {
+    /// The file has a server (starting or running).
+    Yes,
+    /// Its server is not installed; said once per server.
+    Missing(&'static str),
+    /// No server for this file (a language without one, an untitled file),
+    /// or a missing server already reported.
+    No,
+}
+
+/// Gives an editor its language server: the document is opened in it, and
+/// the editor's completion, hover and definition ask it. `show_document`
+/// opens another file (go to definition into a header).
+pub fn attach(
+    state: &Entity<EditorState>,
+    path: Option<&Path>,
+    language: &str,
+    root: &Path,
+    show_document: ShowDocumentHandler,
+    cx: &mut App,
+) -> Attached {
+    let (Some(spec), Some(path)) = (servers::spec_for(language), path) else { return Attached::No };
+    let Some(uri) = path_to_uri(path) else { return Attached::No };
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let server = match server_for(spec, &root, cx) {
+        Some(server) => server,
+        None => {
+            let servers = cx.default_global::<Servers>();
+            return if servers.reported.insert(spec.name) { Attached::Missing(spec.name) } else { Attached::No };
+        }
+    };
+    let key = uri.as_str().to_string();
+    server.update(cx, |server, cx| server.register(key.clone(), uri, state, servers::language_id(language), cx));
+    let provider = Rc::new(Provider { server: server.downgrade(), uri: key, triggers: spec.triggers });
+    state.update(cx, |state, _| {
+        let lsp = state.lsp_mut();
+        lsp.completion_provider = Some(provider.clone());
+        lsp.hover_provider = Some(provider.clone());
+        lsp.definition_provider = Some(provider);
+        lsp.show_document = Some(show_document);
+    });
+    Attached::Yes
+}
+
+/// The project's server for `spec`, started if needed; `None` when its
+/// program is not installed.
+fn server_for(spec: &'static ServerSpec, root: &Path, cx: &mut App) -> Option<Entity<Server>> {
+    let key = (spec.name, root.to_path_buf());
+    if let Some(server) = cx.default_global::<Servers>().running.get(&key).cloned() {
+        if !matches!(server.read(cx).status, Status::Stopped) {
+            return Some(server);
+        }
+    }
+    let command = match cx.try_global::<ServersDir>() {
+        Some(dir) => Some(dir.0.join("bin").join(spec.command)).filter(|p| p.is_file())?,
+        None => servers::find_command(spec.command)?,
+    };
+    let server = cx.new(|cx| Server::start(spec, &command, root, cx));
+    cx.default_global::<Servers>().running.insert(key, server.clone());
+    Some(server)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Status {
+    Starting,
+    Ready,
+    Failed(String),
+    Stopped,
+}
+
+pub struct Server {
+    spec: &'static ServerSpec,
+    pub status: Status,
+    rpc: Option<Arc<Rpc>>,
+    capabilities: Option<ServerCapabilities>,
+    /// Columns counted in UTF-16 units (the protocol's default) rather than
+    /// in characters, like the editor.
+    utf16: bool,
+    documents: HashMap<String, Document>,
+    child: Option<Child>,
+    _tasks: Vec<Task<()>>,
+}
+
+struct Document {
+    uri: Uri,
+    state: WeakEntity<EditorState>,
+    language_id: &'static str,
+    version: i32,
+    opened: bool,
+    /// Edited since the server last got the text.
+    dirty: bool,
+    flush: Option<Task<()>>,
+    _subscriptions: [Subscription; 2],
+}
+
+impl Server {
+    fn start(spec: &'static ServerSpec, command: &Path, root: &Path, cx: &mut Context<Self>) -> Self {
+        let mut this = Self {
+            spec,
+            status: Status::Starting,
+            rpc: None,
+            capabilities: None,
+            utf16: true,
+            documents: HashMap::new(),
+            child: None,
+            _tasks: Vec::new(),
+        };
+        let mut process = std::process::Command::new(command);
+        process.args(spec.args).current_dir(root).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(log_file(spec));
+        let mut child = match process.spawn() {
+            Ok(child) => child,
+            Err(e) => {
+                this.status = Status::Failed(format!("{} : {e}", spec.name));
+                return this;
+            }
+        };
+        let (Some(stdout), Some(stdin)) = (child.stdout.take(), child.stdin.take()) else {
+            this.status = Status::Failed(format!("{} : pas d'entrée/sortie", spec.name));
+            return this;
+        };
+        let (rpc, mut incoming) = Rpc::start(stdout, stdin);
+        this.child = Some(child);
+        this.rpc = Some(rpc.clone());
+        let initializing = initialize(rpc, spec, root.to_path_buf());
+        this._tasks.push(cx.spawn(async move |this, cx| {
+            let result = initializing.await;
+            this.update(cx, |this, cx| match result {
+                Ok((capabilities, utf16)) => this.ready(capabilities, utf16, cx),
+                Err(e) => this.status = Status::Failed(format!("{} : {e}", this.spec.name)),
+            })
+            .ok();
+        }));
+        this._tasks.push(cx.spawn(async move |this, cx| {
+            while let Some(message) = incoming.next().await {
+                if this.update(cx, |this, cx| this.on_incoming(message, cx)).is_err() {
+                    break;
+                }
+            }
+        }));
+        this
+    }
+
+    fn ready(&mut self, capabilities: ServerCapabilities, utf16: bool, cx: &mut Context<Self>) {
+        self.capabilities = Some(capabilities);
+        self.utf16 = utf16;
+        self.status = Status::Ready;
+        let keys: Vec<String> = self.documents.keys().cloned().collect();
+        for key in keys {
+            self.open(&key, cx);
+        }
+    }
+
+    fn register(
+        &mut self,
+        key: String,
+        uri: Uri,
+        state: &Entity<EditorState>,
+        language_id: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        let changed_key = key.clone();
+        let closed_key = key.clone();
+        let changes = cx.subscribe(state, move |this, _, _: &InputEditsEvent, cx| this.changed(&changed_key, cx));
+        let release = cx.observe_release(state, move |this, _, cx| this.close(&closed_key, cx));
+        self.documents.insert(key.clone(), Document {
+            uri,
+            state: state.downgrade(),
+            language_id,
+            version: 0,
+            opened: false,
+            dirty: false,
+            flush: None,
+            _subscriptions: [changes, release],
+        });
+        if self.status == Status::Ready {
+            self.open(&key, cx);
+        }
+    }
+
+    fn open(&mut self, key: &str, cx: &mut Context<Self>) {
+        let (Some(rpc), Some(doc)) = (self.rpc.clone(), self.documents.get_mut(key)) else { return };
+        let Some(state) = doc.state.upgrade() else { return };
+        let text = state.read(cx).text().to_string();
+        doc.version = 1;
+        doc.opened = true;
+        doc.dirty = false;
+        let _ = rpc.notify::<notification::DidOpenTextDocument>(lsp_types::DidOpenTextDocumentParams {
+            text_document: lsp_types::TextDocumentItem {
+                uri: doc.uri.clone(),
+                language_id: doc.language_id.to_string(),
+                version: doc.version,
+                text,
+            },
+        });
+    }
+
+    fn changed(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(doc) = self.documents.get_mut(key) else { return };
+        doc.dirty = true;
+        let key = key.to_string();
+        doc.flush = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(150)).await;
+            this.update(cx, |this, cx| {
+                let text = this.documents.get(&key).and_then(|d| d.state.upgrade()).map(|s| s.read(cx).text().clone());
+                if let Some(text) = text {
+                    this.flush(&key, &text);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// Sends the text if it changed since the server last got it. The text
+    /// comes from the caller: while the editor asks for completions, its
+    /// state is busy and cannot be read.
+    fn flush(&mut self, key: &str, text: &Rope) {
+        let (Some(rpc), Some(doc)) = (self.rpc.clone(), self.documents.get_mut(key)) else { return };
+        if !doc.opened || !doc.dirty {
+            return;
+        }
+        doc.dirty = false;
+        doc.flush = None;
+        doc.version += 1;
+        let _ = rpc.notify::<notification::DidChangeTextDocument>(lsp_types::DidChangeTextDocumentParams {
+            text_document: lsp_types::VersionedTextDocumentIdentifier { uri: doc.uri.clone(), version: doc.version },
+            content_changes: vec![lsp_types::TextDocumentContentChangeEvent {
+                range: None,
+                range_length: None,
+                text: text.to_string(),
+            }],
+        });
+    }
+
+    fn close(&mut self, key: &str, _: &mut Context<Self>) {
+        let Some(doc) = self.documents.remove(key) else { return };
+        if let (Some(rpc), true) = (&self.rpc, doc.opened) {
+            let _ = rpc.notify::<notification::DidCloseTextDocument>(lsp_types::DidCloseTextDocumentParams {
+                text_document: TextDocumentIdentifier { uri: doc.uri },
+            });
+        }
+    }
+
+    fn on_incoming(&mut self, message: Incoming, cx: &mut Context<Self>) {
+        match message {
+            Incoming::Closed => {
+                self.status = Status::Stopped;
+                self.rpc = None;
+            }
+            Incoming::Notification { method, params } if method == "textDocument/publishDiagnostics" => {
+                let Ok(params) = serde_json::from_value::<lsp_types::PublishDiagnosticsParams>(params) else { return };
+                let Some(state) = self.documents.get(params.uri.as_str()).and_then(|d| d.state.upgrade()) else {
+                    return;
+                };
+                let utf16 = self.utf16;
+                state.update(cx, |state, cx| {
+                    let text = state.text().clone();
+                    let diagnostics: Vec<gpui_kit::component::highlighter::Diagnostic> = params
+                        .diagnostics
+                        .into_iter()
+                        .map(|mut d| {
+                            if utf16 {
+                                d.range.start = from_utf16(&text, d.range.start);
+                                d.range.end = from_utf16(&text, d.range.end);
+                            }
+                            d.into()
+                        })
+                        .collect();
+                    if let Some(set) = state.diagnostics_mut() {
+                        set.reset(&text);
+                        set.extend(diagnostics);
+                    }
+                    cx.notify();
+                });
+            }
+            Incoming::Notification { .. } => {}
+        }
+    }
+
+    /// The protocol's position of a byte offset.
+    fn position(&self, text: &Rope, offset: usize) -> Position {
+        let position = text.offset_to_position(offset);
+        if self.utf16 { to_utf16(text, position) } else { position }
+    }
+
+    fn document_position(&self, key: &str, text: &Rope, offset: usize) -> Option<TextDocumentPositionParams> {
+        let doc = self.documents.get(key)?;
+        Some(TextDocumentPositionParams {
+            text_document: TextDocumentIdentifier { uri: doc.uri.clone() },
+            position: self.position(text, offset),
+        })
+    }
+}
+
+impl Drop for Server {
+    /// The server process goes with Feather (or with a restart).
+    fn drop(&mut self) {
+        if let Some(rpc) = &self.rpc {
+            let _ = rpc.notify::<notification::Exit>(());
+        }
+        if let Some(child) = &mut self.child {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// The server's error output, kept in the state folder for when it fails.
+fn log_file(spec: &ServerSpec) -> Stdio {
+    let file = crate::session::state_dir().and_then(|dir| {
+        let dir = dir.join("logs");
+        std::fs::create_dir_all(&dir).ok()?;
+        std::fs::File::create(dir.join(format!("{}.log", spec.name))).ok()
+    });
+    file.map(Stdio::from).unwrap_or_else(Stdio::null)
+}
+
+/// The handshake: what Feather can do, what the server can.
+async fn initialize(rpc: Arc<Rpc>, spec: &'static ServerSpec, root: PathBuf) -> Result<(ServerCapabilities, bool)> {
+    let root_uri = path_to_uri(&root).ok_or_else(|| anyhow!("dossier illisible"))?;
+    let capabilities: ClientCapabilities = serde_json::from_value(json!({
+        // Columns in characters, as the editor counts them; UTF-16 otherwise.
+        "general": { "positionEncodings": ["utf-32", "utf-16"] },
+        "textDocument": {
+            "synchronization": { "dynamicRegistration": false, "didSave": false },
+            "completion": {
+                "contextSupport": true,
+                "completionItem": {
+                    "snippetSupport": false,
+                    "labelDetailsSupport": true,
+                    "documentationFormat": ["markdown", "plaintext"],
+                },
+            },
+            "hover": { "contentFormat": ["markdown", "plaintext"] },
+            "definition": { "linkSupport": true },
+            "publishDiagnostics": { "versionSupport": true },
+        },
+    }))?;
+    let options = (spec.name == "clangd").then(|| json!({ "fallbackFlags": servers::clangd_fallback_flags(&root) }));
+    #[allow(deprecated)]
+    let params = InitializeParams {
+        process_id: Some(std::process::id()),
+        root_uri: Some(root_uri.clone()),
+        workspace_folders: Some(vec![lsp_types::WorkspaceFolder {
+            uri: root_uri,
+            name: root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        }]),
+        capabilities,
+        initialization_options: options,
+        client_info: Some(lsp_types::ClientInfo {
+            name: "feather".into(),
+            version: Some(env!("CARGO_PKG_VERSION").into()),
+        }),
+        ..Default::default()
+    };
+    let result = rpc.request::<request::Initialize>(params).await?;
+    rpc.notify::<notification::Initialized>(lsp_types::InitializedParams {})?;
+    let utf16 = result.capabilities.position_encoding.as_ref() != Some(&PositionEncodingKind::UTF32);
+    Ok((result.capabilities, utf16))
+}
+
+/// What the editor asks, passed on to the server.
+struct Provider {
+    server: WeakEntity<Server>,
+    uri: String,
+    triggers: &'static [char],
+}
+
+impl Provider {
+    /// Runs `ask` with the server (text sent first if it changed), or gives
+    /// `empty` when the server is not ready.
+    fn ask<T: 'static>(
+        &self,
+        text: &Rope,
+        offset: usize,
+        empty: T,
+        cx: &mut App,
+        ask: impl FnOnce(&Arc<Rpc>, TextDocumentPositionParams) -> std::pin::Pin<Box<dyn Future<Output = Result<T>>>>,
+    ) -> Task<Result<T>> {
+        let Some(server) = self.server.upgrade() else { return Task::ready(Ok(empty)) };
+        let request = server.update(cx, |server, _| {
+            if server.status != Status::Ready {
+                return None;
+            }
+            server.flush(&self.uri, text);
+            let rpc = server.rpc.clone()?;
+            let position = server.document_position(&self.uri, text, offset)?;
+            Some(ask(&rpc, position))
+        });
+        match request {
+            Some(request) => cx.spawn(async move |_| request.await),
+            None => Task::ready(Ok(empty)),
+        }
+    }
+}
+
+impl CompletionProvider for Provider {
+    fn completions(
+        &self,
+        text: &Rope,
+        offset: usize,
+        trigger: CompletionContext,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Task<Result<CompletionResponse>> {
+        self.ask(text, offset, CompletionResponse::Array(Vec::new()), cx, |rpc, position| {
+            let request = rpc.request::<request::Completion>(lsp_types::CompletionParams {
+                text_document_position: position,
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+                context: Some(trigger),
+            });
+            Box::pin(async move { Ok(request.await?.unwrap_or(CompletionResponse::Array(Vec::new()))) })
+        })
+    }
+
+    fn is_completion_trigger(&self, _: usize, new_text: &str, _: &mut App) -> bool {
+        new_text.chars().last().is_some_and(|c| c.is_alphanumeric() || c == '_' || self.triggers.contains(&c))
+    }
+}
+
+impl HoverProvider for Provider {
+    fn hover(&self, text: &Rope, offset: usize, _: &mut Window, cx: &mut App) -> Task<Result<Option<Hover>>> {
+        self.ask(text, offset, None, cx, |rpc, position| {
+            let request = rpc.request::<request::HoverRequest>(lsp_types::HoverParams {
+                text_document_position_params: position,
+                work_done_progress_params: Default::default(),
+            });
+            Box::pin(request)
+        })
+    }
+}
+
+impl DefinitionProvider for Provider {
+    fn definitions(&self, text: &Rope, offset: usize, _: &mut Window, cx: &mut App) -> Task<Result<Vec<LocationLink>>> {
+        self.ask(text, offset, Vec::new(), cx, |rpc, position| {
+            let request = rpc.request::<request::GotoDefinition>(lsp_types::GotoDefinitionParams {
+                text_document_position_params: position,
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            });
+            Box::pin(async move { Ok(request.await?.map(location_links).unwrap_or_default()) })
+        })
+    }
+}
+
+/// A definition answer, in the one shape the editor takes.
+fn location_links(response: GotoDefinitionResponse) -> Vec<LocationLink> {
+    let link = |location: lsp_types::Location| LocationLink {
+        origin_selection_range: None,
+        target_uri: location.uri,
+        target_range: location.range,
+        target_selection_range: location.range,
+    };
+    match response {
+        GotoDefinitionResponse::Scalar(location) => vec![link(location)],
+        GotoDefinitionResponse::Array(locations) => locations.into_iter().map(link).collect(),
+        GotoDefinitionResponse::Link(links) => links,
+    }
+}
+
+/// A character column as UTF-16 units.
+fn to_utf16(text: &Rope, position: Position) -> Position {
+    let row = position.line as usize;
+    if row >= text.lines_len() {
+        return position;
+    }
+    let line = text.slice_line(row);
+    let chars = (position.character as usize).min(line.len_chars());
+    let byte = line.char_to_byte_idx(chars);
+    Position::new(position.line, line.byte_to_utf16_idx(byte) as u32)
+}
+
+/// A UTF-16 column as characters.
+fn from_utf16(text: &Rope, position: Position) -> Position {
+    let row = position.line as usize;
+    if row >= text.lines_len() {
+        return position;
+    }
+    let line = text.slice_line(row);
+    let units = (position.character as usize).min(line.byte_to_utf16_idx(line.len()));
+    let byte = line.utf16_to_byte_idx(units);
+    Position::new(position.line, line.byte_to_char_idx(byte) as u32)
+}
+
+/// `file:///…`, with the characters a URI cannot hold escaped.
+pub fn path_to_uri(path: &Path) -> Option<Uri> {
+    let path = path.to_str()?;
+    let path = path.replace('\\', "/");
+    let mut uri = String::from(if path.starts_with('/') { "file://" } else { "file:///" });
+    for byte in path.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' | b':' => uri.push(byte as char),
+            _ => uri.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    Uri::from_str(&uri).ok()
+}
+
+/// The file of a `file://` URI.
+pub fn uri_to_path(uri: &Uri) -> Option<PathBuf> {
+    let rest = uri.as_str().strip_prefix("file://")?;
+    let mut bytes = Vec::with_capacity(rest.len());
+    let mut chars = rest.bytes();
+    while let Some(byte) = chars.next() {
+        if byte == b'%' {
+            let hex: Vec<u8> = chars.by_ref().take(2).collect();
+            let value = std::str::from_utf8(&hex).ok().and_then(|h| u8::from_str_radix(h, 16).ok())?;
+            bytes.push(value);
+        } else {
+            bytes.push(byte);
+        }
+    }
+    let path = String::from_utf8(bytes).ok()?;
+    // file:///C:/… on Windows.
+    let path = if cfg!(windows) { path.trim_start_matches('/').to_string() } else { path };
+    Some(PathBuf::from(path))
+}
+
+#[cfg(test)]
+mod tests {
+    // No glob import: with test-support, gpui's `test` macro would shadow
+    // Rust's own #[test].
+    use std::{path::Path, str::FromStr as _};
+
+    use gpui_kit::component::input::Rope;
+    use lsp_types::{GotoDefinitionResponse, Position, Uri};
+
+    use super::{from_utf16, location_links, path_to_uri, to_utf16, uri_to_path};
+
+    #[test]
+    fn paths_and_uris_go_both_ways() {
+        let path = Path::new("/home/me/my libft/ft_é.c");
+        let uri = path_to_uri(path).unwrap();
+        assert_eq!(uri.as_str(), "file:///home/me/my%20libft/ft_%C3%A9.c");
+        assert_eq!(uri_to_path(&uri).unwrap(), path);
+    }
+
+    #[test]
+    fn columns_convert_between_characters_and_utf16() {
+        // An emoji is one character but two UTF-16 units.
+        let text = Rope::from("a😀b\nx");
+        assert_eq!(to_utf16(&text, Position::new(0, 2)), Position::new(0, 3));
+        assert_eq!(from_utf16(&text, Position::new(0, 3)), Position::new(0, 2));
+        assert_eq!(to_utf16(&text, Position::new(1, 1)), Position::new(1, 1));
+        assert_eq!(from_utf16(&text, Position::new(5, 0)), Position::new(5, 0), "past the end: unchanged");
+    }
+
+    #[test]
+    fn definitions_come_back_as_links() {
+        let uri = Uri::from_str("file:///a.c").unwrap();
+        let range = lsp_types::Range::new(Position::new(1, 0), Position::new(1, 4));
+        let links = location_links(GotoDefinitionResponse::Scalar(lsp_types::Location::new(uri.clone(), range)));
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].target_uri, uri);
+        assert_eq!(links[0].target_selection_range, range);
+    }
+}

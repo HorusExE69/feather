@@ -12,6 +12,7 @@ mod editor_panel;
 mod explorer;
 mod fuzzy;
 mod instance;
+mod lsp;
 mod palette;
 mod perf;
 mod session;

@@ -27,6 +27,9 @@ toml_edit = "0.25"
 dirs = "6"
 libc = "0.2"
 serde_json = "1"
+anyhow = "1"
+# The version gpui-kit uses: its LSP traits take these types.
+lsp-types = "0.97"
 
 # A local copy with one change (no indent guide at column 0); see vendor/PATCHES.md.
 [patch.crates-io]

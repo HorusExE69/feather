@@ -14,6 +14,7 @@ use gpui_kit::{
     },
     component::{
         ActiveTheme as _, Icon, TitleBar,
+        input::ShowDocumentHandler,
         dock::{
             BasePanel, DockArea, DockLayout, DockPlacement, DockSkin, InsertTarget, NodeId, PaneNode, PaneRef,
             Panel, PanelId, PanelStyle, panel_handle,
@@ -28,7 +29,7 @@ use crate::{
     editor_panel::{self, EditorPanel},
     explorer::{self, ExplorerEvent, ExplorerPanel, ICON_FONT, file_icon},
     palette::{Palette, PaletteCommand, PaletteEvent},
-    perf, session,
+    lsp, perf, session,
     settings_page::SettingsPanel,
     skin::FeatherSkin,
     terminal::TerminalPanel,
@@ -746,12 +747,46 @@ impl Workspace {
             }
         });
         self._subscriptions.push(focus);
+        self.attach_language_server(&editor, cx);
         self.active_editor = Some(editor.clone());
         let path = editor.read(cx).path().map(Path::to_path_buf);
         if path.is_some() {
             self.explorer.update(cx, |x, cx| x.set_active_file(path, cx));
         }
         self.editors.push(editor);
+    }
+
+    /// The file's language server: completion, errors, hover, definition.
+    fn attach_language_server(&mut self, editor: &Entity<EditorPanel>, cx: &mut Context<Self>) {
+        let e = editor.read(cx);
+        let (state, path, language) = (e.state.clone(), e.path().map(Path::to_path_buf), e.language());
+        let workspace = cx.entity().downgrade();
+        let from = path.clone();
+        // Go to definition in another file: opened here, at the line. In the
+        // same file, the editor jumps by itself.
+        let show_document: ShowDocumentHandler = Rc::new(move |params, window, cx| {
+            let Some(target) = lsp::uri_to_path(&params.uri) else { return false };
+            if from.as_deref() == Some(target.as_path()) {
+                return false;
+            }
+            let line = params.selection.map(|range| range.start.line as usize + 1);
+            let workspace = workspace.clone();
+            window.defer(cx, move |window, cx| {
+                workspace
+                    .update(cx, |w, cx| {
+                        w.open_file(target.clone(), window, cx);
+                        if let (Some(line), Some(editor)) = (line, w.editor_of_path(&target, cx)) {
+                            editor.update(cx, |e, cx| e.go_to_line(line, window, cx));
+                        }
+                    })
+                    .ok();
+            });
+            true
+        });
+        let attached = lsp::attach(&state, path.as_deref(), language, &self.project_dir, show_document, cx);
+        if let lsp::Attached::Missing(server) = attached {
+            self.show_notice(format!("{server} n'est pas installé : pas d'autocomplétion ni d'erreurs pour ce langage"), cx);
+        }
     }
 
     fn is_in_dock(&self, editor: &Entity<EditorPanel>, cx: &App) -> bool {
@@ -1241,6 +1276,8 @@ impl Workspace {
             c("Ouvrir un fichier à côté (split)", Box::new(OpenBeside)),
             c("Ouvrir un fichier en dessous (split)", Box::new(OpenBelow)),
             c("Aller à la ligne", Box::new(GoToLine)),
+            c("Aller à la définition", Box::new(gpui_kit::component::input::GoToDefinition)),
+            c("Proposer des complétions", Box::new(gpui_kit::component::input::ShowCompletions)),
             c("Enregistrer", Box::new(Save)),
             c("Fermer l'onglet", Box::new(CloseTab)),
             c("Afficher ou masquer le terminal", Box::new(ToggleTerminal)),
@@ -2420,6 +2457,125 @@ mod tests {
         cx.update(|window, cx| workspace.update(cx, |w, cx| w.restore(saved.clone(), window, cx)));
         cx.run_until_parked();
         assert_eq!(areas(&workspace, cx), [vec!["main.c"], vec!["util.c"]]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A fake clangd: underlines each line with "oops", completes with two
+    /// names. Speaks the protocol on its standard input and output.
+    const FAKE_SERVER: &str = r#"#!/usr/bin/env python3
+import json, sys
+def read():
+    length = None
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line:
+            return None
+        line = line.strip()
+        if not line:
+            break
+        if line.lower().startswith(b"content-length:"):
+            length = int(line.split(b":")[1])
+    return json.loads(sys.stdin.buffer.read(length))
+def send(message):
+    body = json.dumps(message).encode()
+    sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+    sys.stdout.buffer.flush()
+while True:
+    m = read()
+    if m is None:
+        break
+    method = m.get("method")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"capabilities": {"positionEncoding": "utf-32",
+            "completionProvider": {}, "hoverProvider": True, "definitionProvider": True}}})
+    elif method in ("textDocument/didOpen", "textDocument/didChange"):
+        params = m["params"]
+        text = params["textDocument"].get("text") or params["contentChanges"][0]["text"]
+        diagnostics = [{"range": {"start": {"line": i, "character": 1}, "end": {"line": i, "character": 5}},
+            "message": "oops here", "severity": 1} for i, l in enumerate(text.split("\n")) if "oops" in l]
+        send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
+            "params": {"uri": params["textDocument"]["uri"], "diagnostics": diagnostics}})
+    elif method == "textDocument/completion":
+        send({"jsonrpc": "2.0", "id": m["id"], "result": [{"label": "ft_strlen"}, {"label": "ft_strdup"}]})
+    elif method == "exit":
+        break
+    elif "id" in m:
+        send({"jsonrpc": "2.0", "id": m["id"], "result": None})
+"#;
+
+    /// Runs the app until `done`, letting real threads (a server) answer.
+    fn wait_until(cx: &mut VisualTestContext, mut done: impl FnMut(&mut VisualTestContext) -> bool) {
+        for _ in 0..500 {
+            cx.run_until_parked();
+            if done(cx) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("timed out");
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn a_language_server_underlines_errors_and_completes(cx: &mut TestAppContext) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = project("lsp");
+        let servers = dir.join("servers");
+        std::fs::create_dir_all(servers.join("bin")).unwrap();
+        let fake = servers.join("bin/clangd");
+        std::fs::write(&fake, FAKE_SERVER).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(dir.join("src/main.c"), "int main(void)\n{\n\toops;\n}\n").unwrap();
+
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.executor().allow_parking();
+        cx.update(|_, cx| cx.set_global(crate::lsp::ServersDir(servers.clone())));
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("src/main.c"), window, cx)));
+        let state = cx.update(|_, cx| {
+            let w = workspace.read(cx);
+            w.editor_of_path(&dir.join("src/main.c"), cx).unwrap().read(cx).state.clone()
+        });
+        let errors = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                use gpui_kit::component::input::RopeExt as _;
+                let s = state.read(cx);
+                // Entries hold byte ranges: their lines, from 0.
+                s.diagnostics().map(|d| d.iter().map(|e| s.text().offset_to_position(e.range.start).line).collect::<Vec<_>>())
+            })
+            .unwrap_or_default()
+        };
+        // The server underlines line 3 (2 from 0).
+        wait_until(cx, |cx| !errors(cx).is_empty());
+        assert_eq!(errors(cx), [2]);
+
+        // Fixed: once the text is sent (150 ms after typing), the error goes.
+        cx.update(|window, cx| {
+            state.update(cx, |s, cx| s.set_value("int main(void)\n{\n\treturn (0);\n}\n", window, cx))
+        });
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(std::time::Duration::from_millis(200));
+            errors(cx).is_empty()
+        });
+
+        // Completion asks the server.
+        let provider = cx.update(|_, cx| state.read(cx).lsp().completion_provider.clone()).unwrap();
+        let answer = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let slot = answer.clone();
+        cx.update(|window, cx| {
+            let text = state.read(cx).text().clone();
+            let context = lsp_types::CompletionContext {
+                trigger_kind: lsp_types::CompletionTriggerKind::INVOKED,
+                trigger_character: None,
+            };
+            let task = provider.completions(&text, 20, context, window, cx);
+            cx.spawn(async move |_| *slot.borrow_mut() = Some(task.await)).detach();
+        });
+        wait_until(cx, |_| answer.borrow().is_some());
+        let labels: Vec<String> = match answer.borrow_mut().take().unwrap().unwrap() {
+            lsp_types::CompletionResponse::Array(items) => items.into_iter().map(|i| i.label).collect(),
+            lsp_types::CompletionResponse::List(list) => list.items.into_iter().map(|i| i.label).collect(),
+        };
+        assert_eq!(labels, ["ft_strlen", "ft_strdup"]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

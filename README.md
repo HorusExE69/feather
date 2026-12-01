@@ -2,7 +2,7 @@
 
 Un éditeur de code rapide, minimaliste et entièrement personnalisable, pour Linux, macOS et Windows.
 
-> **État : étape 2 sur 6 terminée, l'étape 3 (autocomplétion LSP) est la prochaine.** Feather contient un explorateur de fichiers, un éditeur en onglets avec coloration (C, C++, Python, Rust, shell, Makefile, Markdown, TOML) et sauvegarde automatique, un terminal, des panneaux déplaçables, le split, une palette de commandes, des réglages modifiables depuis l'interface, des presets et la reprise de session. La conception complète et la feuille de route sont dans [docs/DESIGN.md](docs/DESIGN.md).
+> **État : étape 3 sur 6 en cours (LSP : le client est fait, l'installation automatique des serveurs arrive).** Feather contient un explorateur de fichiers, un éditeur en onglets avec coloration (C, C++, Python, Rust, shell, Makefile, Markdown, TOML) et sauvegarde automatique, un terminal, des panneaux déplaçables, le split, une palette de commandes, des réglages modifiables depuis l'interface, des presets et la reprise de session. La conception complète et la feuille de route sont dans [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Essayer le prototype
 
@@ -49,6 +49,18 @@ Dans l'explorateur : un clic sur un dossier le déplie, un clic sur un fichier l
 **Split.** Chaque zone de code a ses onglets ; un fichier ouvert (`ctrl-p`, l'explorateur) va dans la zone où tu travailles. Fermer le dernier fichier d'une zone la ferme. Le trait entre deux zones se tire à la souris, et un onglet se glisse vers une autre zone ou vers le bord d'une zone pour en créer une. Un même fichier n'est affiché que dans une zone à la fois.
 
 Clique dans le terminal ou la liste de fichiers pour lui donner le focus, puis utilise `ctrl-shift` et une flèche. Dans l'éditeur, `ctrl-shift-flèche` garde son rôle habituel : sélectionner mot par mot. Le glisser à la souris marche quand deux panneaux partagent la même zone : gpui-kit refuse de vider une zone en glissant son dernier panneau.
+
+## Autocomplétion et erreurs (LSP)
+
+Feather parle aux serveurs de langage : erreurs soulignées en direct, autocomplétion (elle s'ouvre en tapant, ou avec `ctrl-espace`), survol d'un nom pour sa documentation, aller à la définition (`F12` ou `ctrl-clic`, y compris dans un autre fichier). Un serveur par langage et par projet, lancé au premier fichier de son langage :
+
+| Langage | Serveur |
+|---|---|
+| C / C++ | `clangd` |
+| Python | `basedpyright-langserver` |
+| Shell | `bash-language-server` |
+
+L'installation automatique arrive ; en attendant, Feather prend le programme dans `~/.local/share/feather/servers/bin/` ou dans le `PATH`. S'il manque, la barre d'état le dit une fois. Pour clangd, sans `compile_commands.json`, Feather ajoute `-Wall -Wextra` et les dossiers `include/`, `includes/`, `inc/` du projet (aussi un niveau plus bas, comme `libft/includes`) ; il n'écrit pas d'index dans le projet et n'ajoute jamais d'`#include` tout seul. La sortie d'erreur de chaque serveur va dans `~/.local/state/feather/logs/`.
 
 ## Personnaliser
 

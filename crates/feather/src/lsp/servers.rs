@@ -1,0 +1,148 @@
+//! The language servers Feather knows, and where their programs are.
+
+use std::path::{Path, PathBuf};
+
+pub struct ServerSpec {
+    pub name: &'static str,
+    /// The program, looked for in Feather's servers folder, then the PATH.
+    pub command: &'static str,
+    pub args: &'static [&'static str],
+    /// Feather's language names (see `editor_panel::language_for`).
+    pub languages: &'static [&'static str],
+    /// Characters after which completion opens by itself (besides letters).
+    pub triggers: &'static [char],
+}
+
+pub const SERVERS: &[ServerSpec] = &[
+    ServerSpec {
+        name: "clangd",
+        command: "clangd",
+        // No index written into the project (.cache/clangd), which could end
+        // up committed; no #include added behind your back.
+        args: &["--background-index=false", "--header-insertion=never"],
+        languages: &["c", "cpp"],
+        triggers: &['.', '>', ':', '"', '<', '/'],
+    },
+    ServerSpec {
+        name: "basedpyright",
+        command: "basedpyright-langserver",
+        args: &["--stdio"],
+        languages: &["python"],
+        triggers: &['.'],
+    },
+    ServerSpec {
+        name: "bash-language-server",
+        command: "bash-language-server",
+        args: &["start"],
+        languages: &["bash"],
+        triggers: &['$', '-'],
+    },
+];
+
+pub fn spec_for(language: &str) -> Option<&'static ServerSpec> {
+    SERVERS.iter().find(|s| s.languages.contains(&language))
+}
+
+/// The protocol's name for a language.
+pub fn language_id(language: &str) -> &'static str {
+    match language {
+        "c" => "c",
+        "cpp" => "cpp",
+        "python" => "python",
+        "bash" => "shellscript",
+        _ => "plaintext",
+    }
+}
+
+/// Where Feather installs servers: `<local data>/feather/servers`.
+pub fn servers_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("FEATHER_SERVERS_DIR") {
+        return Some(PathBuf::from(dir));
+    }
+    dirs::data_local_dir().map(|d| d.join("feather").join("servers"))
+}
+
+/// The program of a server: Feather's own copy first, then the PATH.
+pub fn find_command(command: &str) -> Option<PathBuf> {
+    let own = servers_dir().map(|d| d.join("bin").join(command));
+    own.into_iter().chain(path_candidates(command)).find(|p| is_executable(p))
+}
+
+fn path_candidates(command: &str) -> Vec<PathBuf> {
+    let Some(path) = std::env::var_os("PATH") else { return Vec::new() };
+    std::env::split_paths(&path)
+        .flat_map(|dir| {
+            let plain = dir.join(command);
+            if cfg!(windows) { vec![plain.with_extension("exe"), plain.with_extension("cmd"), plain] } else { vec![plain] }
+        })
+        .collect()
+}
+
+fn is_executable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
+}
+
+/// clangd's flags for a file with no compile_commands.json: the warnings
+/// 42 asks for, and the project's include folders (include/, includes/,
+/// inc/, also one level down, as in libft/includes).
+pub fn clangd_fallback_flags(root: &Path) -> Vec<String> {
+    const NAMES: &[&str] = &["include", "includes", "inc", "headers"];
+    let mut flags = vec!["-Wall".to_string(), "-Wextra".to_string()];
+    let mut dirs = vec![root.to_path_buf()];
+    if let Ok(entries) = std::fs::read_dir(root) {
+        let mut children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        children.sort();
+        dirs.extend(children.into_iter().filter(|p| !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))));
+    }
+    for dir in dirs {
+        for name in NAMES {
+            let include = dir.join(name);
+            if include.is_dir() {
+                flags.push(format!("-I{}", include.display()));
+            }
+        }
+    }
+    flags
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_language_has_its_server() {
+        assert_eq!(spec_for("c").unwrap().name, "clangd");
+        assert_eq!(spec_for("cpp").unwrap().name, "clangd");
+        assert_eq!(spec_for("python").unwrap().name, "basedpyright");
+        assert_eq!(spec_for("bash").unwrap().name, "bash-language-server");
+        assert!(spec_for("markdown").is_none());
+        assert_eq!(language_id("bash"), "shellscript");
+    }
+
+    #[test]
+    fn clangd_finds_the_include_folders_of_a_42_project() {
+        let root = std::env::temp_dir().join(format!("feather-test-includes-{}", std::process::id()));
+        for dir in ["includes", "libft/includes", "src", ".git/include"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        let flags = clangd_fallback_flags(&root);
+        assert_eq!(
+            flags,
+            [
+                "-Wall".to_string(),
+                "-Wextra".to_string(),
+                format!("-I{}", root.join("includes").display()),
+                format!("-I{}", root.join("libft/includes").display()),
+            ]
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
