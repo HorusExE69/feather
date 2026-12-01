@@ -2501,6 +2501,7 @@ def send(message):
     body = json.dumps(message).encode()
     sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
     sys.stdout.buffer.flush()
+docs = {}
 while True:
     m = read()
     if m is None:
@@ -2512,12 +2513,28 @@ while True:
     elif method in ("textDocument/didOpen", "textDocument/didChange"):
         params = m["params"]
         text = params["textDocument"].get("text") or params["contentChanges"][0]["text"]
+        docs[params["textDocument"]["uri"]] = text
         diagnostics = [{"range": {"start": {"line": i, "character": 1}, "end": {"line": i, "character": 5}},
             "message": "oops here", "severity": 1} for i, l in enumerate(text.split("\n")) if "oops" in l]
         send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
             "params": {"uri": params["textDocument"]["uri"], "diagnostics": diagnostics}})
     elif method == "textDocument/completion":
-        send({"jsonrpc": "2.0", "id": m["id"], "result": [{"label": "ft_strlen"}, {"label": "ft_strdup"}]})
+        # As strict as clangd: a position its copy of the text does not
+        # have is an error, and a completion "triggered" by anything but
+        # its trigger characters, or not after a name, gets nothing.
+        params = m["params"]
+        pos = params["position"]
+        lines = docs.get(params["textDocument"]["uri"], "").split("\n")
+        line = lines[pos["line"]] if pos["line"] < len(lines) else ""
+        context = params.get("context") or {}
+        if pos["character"] > len(line):
+            send({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32602, "message": "invalid position"}})
+        elif context.get("triggerKind") == 2 and context.get("triggerCharacter") not in (".",):
+            send({"jsonrpc": "2.0", "id": m["id"], "result": []})
+        elif pos["character"] == 0 or not (line[pos["character"] - 1].isalnum() or line[pos["character"] - 1] == "_"):
+            send({"jsonrpc": "2.0", "id": m["id"], "result": []})
+        else:
+            send({"jsonrpc": "2.0", "id": m["id"], "result": [{"label": "ft_strlen"}, {"label": "ft_strdup"}]})
     elif method == "exit":
         break
     elif "id" in m:
@@ -2578,17 +2595,22 @@ while True:
             errors(cx).is_empty()
         });
 
-        // Completion asks the server.
+        // Completion while typing, the way the editor asks it: right after
+        // the keystroke (before the text would be sent 150 ms later), the
+        // word typed so far as "trigger character", the caret after it.
         let provider = cx.update(|_, cx| state.read(cx).lsp().completion_provider.clone()).unwrap();
         let answer = std::rc::Rc::new(std::cell::RefCell::new(None));
         let slot = answer.clone();
         cx.update(|window, cx| {
+            let typed = "int main(void)\n{\n\treturn (0);\n\tft\n}\n";
+            state.update(cx, |s, cx| s.set_value(typed, window, cx));
             let text = state.read(cx).text().clone();
             let context = lsp_types::CompletionContext {
-                trigger_kind: lsp_types::CompletionTriggerKind::INVOKED,
-                trigger_character: None,
+                trigger_kind: lsp_types::CompletionTriggerKind::TRIGGER_CHARACTER,
+                trigger_character: Some("ft".into()),
             };
-            let task = provider.completions(&text, 20, context, window, cx);
+            let caret = typed.find("ft\n").unwrap() + 2;
+            let task = provider.completions(&text, caret, context, window, cx);
             cx.spawn(async move |_| *slot.borrow_mut() = Some(task.await)).detach();
         });
         wait_until(cx, |_| answer.borrow().is_some());
@@ -2597,6 +2619,57 @@ while True:
             lsp_types::CompletionResponse::List(list) => list.items.into_iter().map(|i| i.label).collect(),
         };
         assert_eq!(labels, ["ft_strlen", "ft_strdup"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// With the real clangd (its path in FEATHER_REAL_CLANGD), completion
+    /// while typing a name: `cargo test real_clangd -- --ignored`.
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    #[ignore]
+    fn real_clangd_completes_while_typing(cx: &mut TestAppContext) {
+        let Some(clangd) = std::env::var_os("FEATHER_REAL_CLANGD") else { return };
+        let dir = project("real-clangd");
+        let servers = dir.join("servers");
+        std::fs::create_dir_all(servers.join("bin")).unwrap();
+        std::os::unix::fs::symlink(clangd, servers.join("bin/clangd")).unwrap();
+        std::fs::create_dir_all(dir.join("includes")).unwrap();
+        std::fs::write(dir.join("includes/ft.h"), "int\tft_strlen(const char *s);\n").unwrap();
+        std::fs::write(dir.join("src/main.c"), "#include \"ft.h\"\n\nint\tmain(void)\n{\n\treturn (0);\n}\n").unwrap();
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.executor().allow_parking();
+        cx.update(|_, cx| cx.set_global(crate::lsp::ServersDir(servers.clone())));
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("src/main.c"), window, cx)));
+        let state = cx.update(|_, cx| {
+            workspace.read(cx).editor_of_path(&dir.join("src/main.c"), cx).unwrap().read(cx).state.clone()
+        });
+        // Started once diagnostics (none here) or a while has passed.
+        for _ in 0..100 {
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let answer = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let slot = answer.clone();
+        cx.update(|window, cx| {
+            let typed = "#include \"ft.h\"\n\nint\tmain(void)\n{\n\tft_str\n\treturn (0);\n}\n";
+            state.update(cx, |s, cx| s.set_value(typed, window, cx));
+            let provider = state.read(cx).lsp().completion_provider.clone().unwrap();
+            let text = state.read(cx).text().clone();
+            let context = lsp_types::CompletionContext {
+                trigger_kind: lsp_types::CompletionTriggerKind::TRIGGER_CHARACTER,
+                trigger_character: Some("ft_str".into()),
+            };
+            let caret = typed.find("ft_str\n").unwrap() + 6;
+            let task = provider.completions(&text, caret, context, window, cx);
+            cx.spawn(async move |_| *slot.borrow_mut() = Some(task.await)).detach();
+        });
+        wait_until(cx, |_| answer.borrow().is_some());
+        let labels: Vec<String> = match answer.borrow_mut().take().unwrap().unwrap() {
+            lsp_types::CompletionResponse::Array(items) => items.into_iter().map(|i| i.label).collect(),
+            lsp_types::CompletionResponse::List(list) => list.items.into_iter().map(|i| i.label).collect(),
+        };
+        eprintln!("clangd proposes: {labels:?}");
+        assert!(labels.iter().any(|l| l == "ft_strlen"), "the name itself, nothing in front: {labels:?}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

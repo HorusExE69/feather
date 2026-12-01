@@ -24,8 +24,9 @@ pub const SERVERS: &[ServerSpec] = &[
         name: "clangd",
         command: "clangd",
         // No index written into the project (.cache/clangd), which could end
-        // up committed; no #include added behind your back.
-        args: &["--background-index=false", "--header-insertion=never"],
+        // up committed; no #include added behind your back; labels without
+        // the space or dot clangd puts in front for that.
+        args: &["--background-index=false", "--header-insertion=never", "--header-insertion-decorators=false"],
         languages: &["c", "cpp"],
         triggers: &['.', '>', ':', '"', '<', '/'],
         recipe: Recipe::GitHub { repo: "clangd/clangd", prefix: "clangd-", program: "clangd" },

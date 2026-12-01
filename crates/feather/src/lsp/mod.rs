@@ -299,8 +299,9 @@ struct Document {
     language_id: &'static str,
     version: i32,
     opened: bool,
-    /// Edited since the server last got the text.
-    dirty: bool,
+    /// The text the server has. Compared rather than tracked with a flag:
+    /// the editor asks for completions before its change event reaches us.
+    sent: Option<Rope>,
     flush: Option<Task<()>>,
     _subscriptions: [Subscription; 2],
 }
@@ -380,7 +381,7 @@ impl Server {
             language_id,
             version: 0,
             opened: false,
-            dirty: false,
+            sent: None,
             flush: None,
             _subscriptions: [changes, release],
         });
@@ -392,10 +393,11 @@ impl Server {
     fn open(&mut self, key: &str, cx: &mut Context<Self>) {
         let (Some(rpc), Some(doc)) = (self.rpc.clone(), self.documents.get_mut(key)) else { return };
         let Some(state) = doc.state.upgrade() else { return };
-        let text = state.read(cx).text().to_string();
+        let rope = state.read(cx).text().clone();
+        let text = rope.to_string();
         doc.version = 1;
         doc.opened = true;
-        doc.dirty = false;
+        doc.sent = Some(rope);
         let _ = rpc.notify::<notification::DidOpenTextDocument>(lsp_types::DidOpenTextDocumentParams {
             text_document: lsp_types::TextDocumentItem {
                 uri: doc.uri.clone(),
@@ -408,7 +410,6 @@ impl Server {
 
     fn changed(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(doc) = self.documents.get_mut(key) else { return };
-        doc.dirty = true;
         let key = key.to_string();
         doc.flush = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(150)).await;
@@ -422,15 +423,15 @@ impl Server {
         }));
     }
 
-    /// Sends the text if it changed since the server last got it. The text
-    /// comes from the caller: while the editor asks for completions, its
-    /// state is busy and cannot be read.
+    /// Sends the text if it is not the one the server has. The text comes
+    /// from the caller: while the editor asks for completions, its state is
+    /// busy and cannot be read.
     fn flush(&mut self, key: &str, text: &Rope) {
         let (Some(rpc), Some(doc)) = (self.rpc.clone(), self.documents.get_mut(key)) else { return };
-        if !doc.opened || !doc.dirty {
+        if !doc.opened || doc.sent.as_ref() == Some(text) {
             return;
         }
-        doc.dirty = false;
+        doc.sent = Some(text.clone());
         doc.flush = None;
         doc.version += 1;
         let _ = rpc.notify::<notification::DidChangeTextDocument>(lsp_types::DidChangeTextDocumentParams {
@@ -614,6 +615,17 @@ impl CompletionProvider for Provider {
         _: &mut Window,
         cx: &mut App,
     ) -> Task<Result<CompletionResponse>> {
+        // While typing a name, the editor sends the word as "trigger
+        // character"; servers only take their own trigger characters there
+        // (clangd answers nothing), so a name is an ordinary request.
+        let trigger = match &trigger.trigger_character {
+            Some(c) if trigger.trigger_kind == lsp_types::CompletionTriggerKind::TRIGGER_CHARACTER
+                && !(c.chars().count() == 1 && c.chars().all(|c| self.triggers.contains(&c))) =>
+            {
+                CompletionContext { trigger_kind: lsp_types::CompletionTriggerKind::INVOKED, trigger_character: None }
+            }
+            _ => trigger,
+        };
         self.ask(text, offset, CompletionResponse::Array(Vec::new()), cx, |rpc, position| {
             let request = rpc.request::<request::Completion>(lsp_types::CompletionParams {
                 text_document_position: position,
