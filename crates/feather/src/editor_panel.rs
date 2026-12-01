@@ -15,13 +15,13 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, ElementExt as _,
         dock::{BasePanel, Panel, PanelEvent},
-        input::{Editor, EditorState, GoToDefinition, GutterStyle, InputEvent, ShowCompletions},
+        input::{Editor, EditorState, GoToDefinition, GutterStyle, InputEvent, RopeExt as _, ShowCompletions},
     },
     prelude::FluentBuilder as _,
     *,
 };
 
-use crate::{config::Settings, edit, perf};
+use crate::{config::Settings, edit, perf, problems};
 
 actions!(
     editor,
@@ -34,6 +34,8 @@ actions!(
         DeleteLine,
         SelectLine,
         SelectNextOccurrence,
+        NextProblem,
+        PreviousProblem,
     ]
 );
 
@@ -55,6 +57,8 @@ pub fn init(cx: &mut App) {
         // on a name also goes to its definition).
         KeyBinding::new("ctrl-space", ShowCompletions, editor),
         KeyBinding::new("f12", GoToDefinition, editor),
+        KeyBinding::new("f8", NextProblem, editor),
+        KeyBinding::new("shift-f8", PreviousProblem, editor),
     ]);
 }
 
@@ -74,6 +78,7 @@ pub struct EditorPanel {
     /// text area is placed relative to it (see the separator in render).
     left_edge: Rc<Cell<Option<Pixels>>>,
     _changes: Subscription,
+    _redraw: Subscription,
 }
 
 /// Tree-sitter language for a file.
@@ -128,6 +133,8 @@ impl EditorPanel {
                     this.changed(cx);
                 }
             });
+            // Scrolling and new errors move the arrows of errors out of sight.
+            let redraw = cx.observe(&state, |_, _, cx| cx.notify());
             Self {
                 state,
                 path,
@@ -138,6 +145,7 @@ impl EditorPanel {
                 autosave: None,
                 left_edge: Rc::default(),
                 _changes: changes,
+                _redraw: redraw,
             }
         })
     }
@@ -201,6 +209,107 @@ impl EditorPanel {
     pub fn go_to_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
         let position = gpui_kit::base::input::Position { line: line.saturating_sub(1) as u32, character: 0 };
         self.state.update(cx, |s, cx| s.set_cursor_position(position, window, cx));
+    }
+
+    /// The errors and warnings the language server reported.
+    pub fn problems(&self, cx: &App) -> Vec<problems::Problem> {
+        use gpui_kit::component::highlighter::DiagnosticSeverity;
+        let Some(diagnostics) = self.state.read(cx).diagnostics() else { return Vec::new() };
+        diagnostics
+            .iter()
+            .filter_map(|entry| {
+                let severity = match entry.severity {
+                    DiagnosticSeverity::Error => problems::Severity::Error,
+                    DiagnosticSeverity::Warning => problems::Severity::Warning,
+                    _ => return None,
+                };
+                let start = entry.range.start;
+                let position = self.state.read(cx).text().offset_to_position(start);
+                Some(problems::Problem {
+                    line: position.line as usize,
+                    column: position.character as usize,
+                    severity,
+                    message: entry.message.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// Puts the cursor on a problem and the focus in the editor.
+    fn go_to_problem(&mut self, line: usize, column: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let position = gpui_kit::base::input::Position { line: line as u32, character: column as u32 };
+        self.state.update(cx, |s, cx| s.set_cursor_position(position, window, cx));
+        self.state.read(cx).focus_handle(cx).focus(window, cx);
+    }
+
+    /// F8 / shift-F8: the next or previous problem, wrapping around.
+    fn jump_to_problem(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (line, column) = self.cursor(cx);
+        let problems = self.problems(cx);
+        if let Some(problem) = problems::next(&problems, (line - 1, column - 1), forward) {
+            let (line, column) = (problem.line, problem.column);
+            self.go_to_problem(line, column, window, cx);
+        }
+    }
+
+    /// The arrows of errors out of sight, along the top or the bottom of the
+    /// code (from `left`, the gutter's separator).
+    fn render_arrows(&self, left: Pixels, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let problems = self.problems(cx);
+        let state = self.state.read(cx);
+        let Some(visible) = state.visible_row_range() else { return Vec::new() };
+        if problems.is_empty() {
+            return Vec::new();
+        }
+        let text = state.text().clone();
+        let (above, below) = problems::arrows(&problems, visible, text.lines_len());
+        let theme = cx.theme();
+        let (danger, warning, background) = (theme.danger, theme.warning, theme.background);
+        let mut bars = Vec::new();
+        for (up, arrows) in [(true, above), (false, below)] {
+            if arrows.is_empty() {
+                continue;
+            }
+            let bar = div()
+                .absolute()
+                .left(left + px(4.))
+                .right(px(18.))
+                .h(px(12.))
+                .when(up, |d| d.top_0())
+                .when(!up, |d| d.bottom(px(2.)));
+            let marks = arrows.into_iter().enumerate().map(|(ix, arrow)| {
+                let first = arrow.problems[0].clone();
+                let color = if first.severity == problems::Severity::Error { danger } else { warning };
+                let code: SharedString = text.slice_line(first.line).to_string().trim().to_string().into();
+                let messages: Vec<SharedString> = arrow.problems.iter().map(|p| p.message.clone()).collect();
+                let (line, column) = (first.line, first.column);
+                div()
+                    .id((if up { "problem-up" } else { "problem-down" }, ix))
+                    .absolute()
+                    .top_0()
+                    .left(relative(arrow.place * 0.97))
+                    .w(px(12.))
+                    .h(px(12.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_sm()
+                    .bg(background)
+                    .text_size(px(9.))
+                    .text_color(color)
+                    .cursor_pointer()
+                    .child(if up { "▲" } else { "▼" })
+                    .tooltip(move |_, cx| {
+                        let tip = problems::ArrowTip { line, code: code.clone(), messages: messages.clone() };
+                        cx.new(|_| tip).into()
+                    })
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.go_to_problem(line, column, window, cx)
+                    }))
+            });
+            bars.push(bar.children(marks).into_any_element());
+        }
+        bars
     }
 
     /// Cursor line and column, from 1.
@@ -347,6 +456,7 @@ impl Render for EditorPanel {
         }
         let border = cx.theme().border;
         let left_edge = self.left_edge.clone();
+        let arrows = separator_x.map(|x| self.render_arrows(x, cx)).unwrap_or_default();
         div()
             .relative()
             .size_full()
@@ -376,6 +486,8 @@ impl Render for EditorPanel {
             .on_action(cx.listener(|this, _: &SelectNextOccurrence, _, cx| {
                 this.select(edit::next_occurrence, true, cx)
             }))
+            .on_action(cx.listener(|this, _: &NextProblem, window, cx| this.jump_to_problem(true, window, cx)))
+            .on_action(cx.listener(|this, _: &PreviousProblem, window, cx| this.jump_to_problem(false, window, cx)))
             .child(
                 Editor::new(&self.state)
                     .bordered(false)
@@ -385,6 +497,7 @@ impl Render for EditorPanel {
             .children(separator_x.map(|x| {
                 div().absolute().top_0().bottom_0().left(x).w(px(1.)).bg(border)
             }))
+            .children(arrows)
     }
 }
 

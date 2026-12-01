@@ -15,6 +15,7 @@ mod instance;
 mod lsp;
 mod palette;
 mod perf;
+mod problems;
 mod session;
 mod settings_page;
 mod skin;
