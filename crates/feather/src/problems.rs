@@ -130,7 +130,8 @@ impl Render for ArrowTip {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    // No glob import: gpui's `test` macro would shadow Rust's own #[test].
+    use super::{Problem, Severity, arrows, next};
 
     fn problem(line: usize, severity: Severity) -> Problem {
         Problem { line, column: 0, severity, message: format!("at {line}").into() }
@@ -151,7 +152,8 @@ mod tests {
 
     #[test]
     fn problems_at_one_place_share_an_arrow_showing_the_worst() {
-        let problems = [problem(60, Severity::Warning), problem(60, Severity::Error), problem(61, Severity::Warning)];
+        // Far away, a line apart is the same place on the bar.
+        let problems = [problem(300, Severity::Warning), problem(300, Severity::Error), problem(301, Severity::Warning)];
         let (_, below) = arrows(&problems, 0..50, 1000);
         assert_eq!(below.len(), 1, "too close to tell apart: one arrow");
         assert_eq!(below[0].problems.len(), 3);
