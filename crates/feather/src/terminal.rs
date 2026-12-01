@@ -240,7 +240,7 @@ impl TerminalPanel {
     }
 
     /// One styled line per visible row.
-    fn build_lines(&self, palette: &Palette, focused: bool) -> Vec<(SharedString, Vec<TextRun>)> {
+    fn build_lines(&self, ansi: &AnsiColors, focused: bool) -> Vec<(SharedString, Vec<TextRun>)> {
         let term = self.term.lock();
         let content = term.renderable_content();
         let rows = self.size.rows;
@@ -260,13 +260,13 @@ impl TerminalPanel {
                 continue;
             }
 
-            let mut fg = palette.color(cell.fg, colors);
+            let mut fg = ansi.color(cell.fg, colors);
             let mut bg = match cell.bg {
                 AnsiColor::Named(NamedColor::Background) => None,
-                color => Some(palette.color(color, colors)),
+                color => Some(ansi.color(color, colors)),
             };
             if cell.flags.contains(Flags::INVERSE) {
-                let old_bg = bg.unwrap_or(palette.bg);
+                let old_bg = bg.unwrap_or(ansi.bg);
                 bg = Some(fg);
                 fg = old_bg;
             }
@@ -274,9 +274,9 @@ impl TerminalPanel {
                 fg = fg.opacity(0.7);
             }
             if cursor.shape != CursorShape::Hidden && indexed.point == cursor.point {
-                bg = Some(if focused { palette.cursor } else { palette.cursor.opacity(0.35) });
+                bg = Some(if focused { ansi.cursor } else { ansi.cursor.opacity(0.35) });
                 if focused {
-                    fg = palette.bg;
+                    fg = ansi.bg;
                 }
             }
 
@@ -410,7 +410,7 @@ fn key_to_bytes(k: &Keystroke, mode: TermMode) -> Option<Cow<'static, [u8]>> {
 }
 
 /// ANSI colors. A sober dark palette for now; themes take over in step 2.
-struct Palette {
+struct AnsiColors {
     fg: Hsla,
     bg: Hsla,
     cursor: Hsla,
@@ -425,7 +425,7 @@ fn rgb_to_hsla(c: Rgb) -> Hsla {
     hex(((c.r as u32) << 16) | ((c.g as u32) << 8) | c.b as u32)
 }
 
-impl Palette {
+impl AnsiColors {
     fn new(fg: Hsla, bg: Hsla) -> Self {
         let ansi = [
             0x3f4451, 0xe05561, 0x8cc265, 0xd18f52, 0x4aa5f0, 0xc162de, 0x42b3c2, 0xd7dae0,
@@ -516,9 +516,9 @@ impl Focusable for TerminalPanel {
 impl Render for TerminalPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (fg, bg) = (cx.theme().foreground, cx.theme().background);
-        let palette = Palette::new(fg, bg);
+        let colors = AnsiColors::new(fg, bg);
         let focused = self.focus_handle.is_focused(window);
-        let lines = self.build_lines(&palette, focused);
+        let lines = self.build_lines(&colors, focused);
         let line_height = self.cell.height;
         let this = cx.entity().downgrade();
 
