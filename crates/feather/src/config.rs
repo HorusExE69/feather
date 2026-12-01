@@ -73,6 +73,9 @@ impl Default for TerminalSettings {
 pub struct UiSettings {
     /// Text size of the interface; the theme's own when absent.
     pub font_size: Option<f32>,
+    /// Zoom steps (ctrl-= / ctrl-- / ctrl-0): each one adds 1 px to every
+    /// text size (editor, terminal, interface), kept between launches.
+    pub zoom: i32,
 }
 
 /// `{ tabs = 4 }` or `{ spaces = 4 }`.
@@ -131,6 +134,14 @@ impl Settings {
             }
         }
         Ok(settings)
+    }
+
+    pub fn editor_font_size(&self) -> f32 {
+        (self.editor.font_size + self.ui.zoom as f32).max(6.)
+    }
+
+    pub fn terminal_font_size(&self) -> f32 {
+        (self.terminal.font_size + self.ui.zoom as f32).max(6.)
     }
 
     /// The indentation of a language: its own entry, else "default", else a
@@ -251,6 +262,8 @@ font_size = 13
 [ui]
 # Taille du texte de l'interface (onglets, explorateur, palette).
 # font_size = 14
+# Zoom (ctrl-= / ctrl-- / ctrl-0) : chaque cran ajoute 1 px à tous les textes.
+zoom = 0
 
 # Indentation par langage : { tabs = 4 } ou { spaces = 4 }.
 # "default" vaut pour tous les langages sans ligne à eux.
@@ -300,7 +313,7 @@ pub fn default_keymap(cx: &App) -> String {
     text
 }
 
-fn host_os() -> OperatingSystem {
+pub fn host_os() -> OperatingSystem {
     if cfg!(target_os = "macos") {
         OperatingSystem::Mac
     } else if cfg!(target_os = "windows") {
@@ -357,9 +370,11 @@ pub fn load(cx: &mut App) {
     cx.set_global(Settings::default());
     cx.set_global(ConfigErrors::default());
     if cfg!(test) {
+        cx.set_global(ConfigDir(None));
         return;
     }
     let dir = config_dir();
+    cx.set_global(ConfigDir(Some(dir.clone())));
     if let Err(e) = ensure_files(&dir, cx) {
         cx.global_mut::<ConfigErrors>().settings = Some(format!("{} : {e}", dir.display()));
         return;
@@ -409,11 +424,165 @@ pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
     };
     Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
     let theme = Theme::global_mut(cx);
-    theme.mono_font_family = settings.editor.font_family.into();
-    theme.mono_font_size = px(settings.editor.font_size);
-    if let Some(size) = settings.ui.font_size {
-        theme.font_size = px(size);
+    theme.mono_font_family = settings.editor.font_family.clone().into();
+    theme.mono_font_size = px(settings.editor_font_size());
+    // Theme::change restored the theme's own interface size: zoom from it.
+    let base = settings.ui.font_size.unwrap_or(f32::from(theme.font_size));
+    theme.font_size = px((base + settings.ui.zoom as f32).max(8.));
+}
+
+/// Where settings.toml lives; `None` in tests, where changes stay in memory.
+pub struct ConfigDir(pub Option<PathBuf>);
+
+impl Global for ConfigDir {}
+
+/// Changes one setting, as from the settings page: written into
+/// settings.toml (keeping its comments and layout), then reread, so the file
+/// stays the only source of truth. `keys` is the TOML path, like
+/// `["editor", "font_size"]`.
+pub fn set_setting(keys: &[&str], value: toml_edit::Item, cx: &mut App) -> Result<(), String> {
+    let dir = cx.try_global::<ConfigDir>().and_then(|d| d.0.clone());
+    let path = dir.as_ref().map(|d| d.join("settings.toml"));
+    let text = match &path {
+        Some(p) => std::fs::read_to_string(p).unwrap_or_else(|_| DEFAULT_SETTINGS.to_string()),
+        None => cx.try_global::<SettingsText>().map(|t| t.0.clone()).unwrap_or_else(|| DEFAULT_SETTINGS.to_string()),
+    };
+    let new_text = edit_toml(&text, keys, value)?;
+    let settings = Settings::parse(&new_text)?;
+    match &path {
+        Some(p) => std::fs::write(p, &new_text).map_err(|e| e.to_string())?,
+        None => cx.set_global(SettingsText(new_text)),
     }
+    if cx.global::<Settings>() != &settings {
+        cx.set_global(settings);
+    }
+    cx.global_mut::<ConfigErrors>().settings = None;
+    Ok(())
+}
+
+/// A keymap.toml section and its key context.
+pub fn section_of_context(context: Option<&str>) -> &'static str {
+    SECTIONS.iter().find(|(_, c)| *c == context).map(|(s, _)| *s).unwrap_or("global")
+}
+
+fn context_of_section(section: &str) -> Option<&'static str> {
+    SECTIONS.iter().find(|(s, _)| *s == section).and_then(|(_, c)| *c)
+}
+
+/// The default binding of an action (from the startup keymap): its section
+/// in keymap.toml and its keys.
+pub fn default_binding(action: &str, cx: &App) -> Option<(&'static str, String)> {
+    let base = cx.try_global::<BaseKeymap>()?;
+    base.0.iter().rev().find(|b| b.action().name() == action).map(|b| {
+        let context = b.predicate().map(|p| p.to_string());
+        let keys = b.keystrokes().iter().map(|k| k.unparse(host_os())).collect::<Vec<_>>().join(" ");
+        (section_of_context(context.as_deref()), keys)
+    })
+}
+
+/// The keys an action has now, after keymap.toml: its own line there, else
+/// its default unless keymap.toml disables it. `None` for no shortcut.
+pub fn current_keys(action: &str, section: &str, cx: &App) -> Option<String> {
+    let text = keymap_text(cx);
+    let user = parse_keymap(&text).unwrap_or_default();
+    let context = context_of_section(section);
+    let in_section = |b: &&UserBinding| b.context == context;
+    if let Some(b) = user.iter().filter(in_section).find(|b| b.action.as_deref() == Some(action)) {
+        return Some(b.keys.replace("secondary-", "mod-"));
+    }
+    let (_, keys) = default_binding(action, cx)?;
+    let disabled = user.iter().filter(in_section).any(|b| b.action.is_none() && b.keys == keys);
+    (!disabled).then_some(keys)
+}
+
+/// Whether keymap.toml changes this action's shortcut.
+pub fn is_rebound(action: &str, section: &str, cx: &App) -> bool {
+    let user = parse_keymap(&keymap_text(cx)).unwrap_or_default();
+    let context = context_of_section(section);
+    let default = default_binding(action, cx).map(|(_, k)| k);
+    user.iter().filter(|b| b.context == context).any(|b| {
+        b.action.as_deref() == Some(action) || (b.action.is_none() && Some(&b.keys) == default.as_ref())
+    })
+}
+
+/// Gives an action new keys, as from the settings page: its line in
+/// keymap.toml, and its default keys disabled (comments kept).
+pub fn rebind(action: &str, section: &str, keys: &str, cx: &mut App) -> Result<(), String> {
+    let default = default_binding(action, cx).map(|(_, k)| k);
+    edit_keymap(section, cx, |table| {
+        table.retain(|_, item| item.as_str() != Some(action));
+        if let Some(default) = default.filter(|d| d != keys) {
+            table.insert(&default, toml_edit::value(""));
+        }
+        table.insert(keys, toml_edit::value(action));
+    })
+}
+
+/// Back to an action's default keys.
+pub fn reset_binding(action: &str, section: &str, cx: &mut App) -> Result<(), String> {
+    let default = default_binding(action, cx).map(|(_, k)| k);
+    edit_keymap(section, cx, |table| {
+        table.retain(|keys, item| {
+            let mine = item.as_str() == Some(action);
+            let disables_default = item.as_str() == Some("") && Some(keys) == default.as_deref();
+            !mine && !disables_default
+        });
+    })
+}
+
+fn keymap_text(cx: &App) -> String {
+    match cx.try_global::<ConfigDir>().and_then(|d| d.0.clone()) {
+        Some(dir) => std::fs::read_to_string(dir.join("keymap.toml")).unwrap_or_default(),
+        None => cx.try_global::<KeymapText>().map(|t| t.0.clone()).unwrap_or_default(),
+    }
+}
+
+/// Edits one section of keymap.toml, writes it, and applies it.
+fn edit_keymap(section: &str, cx: &mut App, edit: impl FnOnce(&mut toml_edit::Table)) -> Result<(), String> {
+    let text = keymap_text(cx);
+    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| e.to_string())?;
+    let entry = doc.as_table_mut().entry(section).or_insert_with(|| toml_edit::Item::Table(toml_edit::Table::new()));
+    let table = entry.as_table_mut().ok_or_else(|| format!("[{section}] n'est pas une section"))?;
+    edit(table);
+    let new_text = doc.to_string();
+    let bindings = parse_keymap(&new_text)?;
+    apply_keymap(&bindings, cx)?;
+    match cx.try_global::<ConfigDir>().and_then(|d| d.0.clone()) {
+        Some(dir) => std::fs::write(dir.join("keymap.toml"), &new_text).map_err(|e| e.to_string())?,
+        None => cx.set_global(KeymapText(new_text)),
+    }
+    cx.global_mut::<ConfigErrors>().keymap = None;
+    Ok(())
+}
+
+/// In tests (no config folder), keymap.toml kept in memory.
+struct KeymapText(String);
+
+impl Global for KeymapText {}
+
+/// In tests (no config folder), the settings file kept in memory.
+struct SettingsText(String);
+
+impl Global for SettingsText {}
+
+/// Sets `keys` to `value` in a TOML document, creating tables as needed,
+/// without touching the rest of the text.
+pub fn edit_toml(text: &str, keys: &[&str], value: toml_edit::Item) -> Result<String, String> {
+    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| e.to_string())?;
+    let (last, tables) = keys.split_last().ok_or("empty key")?;
+    let mut table = doc.as_table_mut();
+    for key in tables {
+        let entry = table.entry(key).or_insert_with(|| toml_edit::Item::Table(toml_edit::Table::new()));
+        table = entry.as_table_mut().ok_or_else(|| format!("{key} n'est pas une table"))?;
+    }
+    // Replace the value only: the key keeps the comments attached to it.
+    match table.entry(last) {
+        toml_edit::Entry::Occupied(mut entry) => *entry.get_mut() = value,
+        toml_edit::Entry::Vacant(entry) => {
+            entry.insert(value);
+        }
+    }
+    Ok(doc.to_string())
 }
 
 /// Notices when a file changes, by its modification time.
@@ -461,6 +630,21 @@ mod tests {
         let d = Settings::default();
         assert_eq!(pair(d.indent("python")), (4, false));
         assert_eq!(pair(d.indent("c")), (4, true));
+    }
+
+    #[test]
+    fn editing_keeps_comments_and_layout() {
+        let text = "# Mon thème préféré\ntheme = \"dark\"\n\n[editor]\n# taille\nfont_size = 13\n";
+        let out = edit_toml(text, &["editor", "font_size"], toml_edit::value(15)).unwrap();
+        assert_eq!(out, text.replace("font_size = 13", "font_size = 15"));
+        let out = edit_toml(text, &["indent", "c"], toml_edit::value(toml_edit::InlineTable::new())).unwrap();
+        assert!(out.starts_with(text) && out.contains("[indent]"), "{out}");
+    }
+
+    #[test]
+    fn zoom_adds_to_every_text_size() {
+        let s = Settings::parse("[editor]\nfont_size = 13\n[terminal]\nfont_size = 12\n[ui]\nzoom = 2\n").unwrap();
+        assert_eq!((s.editor_font_size(), s.terminal_font_size()), (15., 14.));
     }
 
     #[test]

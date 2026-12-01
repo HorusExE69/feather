@@ -19,6 +19,7 @@ use crate::{
     explorer::{self, ExplorerEvent, ExplorerPanel},
     palette::{Palette, PaletteCommand, PaletteEvent},
     perf,
+    settings_page::SettingsPanel,
     terminal::TerminalPanel,
 };
 
@@ -35,7 +36,11 @@ actions!(
         OpenCommands,
         GoToLine,
         OpenSettings,
+        OpenSettingsFile,
         OpenKeymap,
+        ZoomIn,
+        ZoomOut,
+        ResetZoom,
         Quit,
         MovePanelLeft,
         MovePanelRight,
@@ -54,6 +59,13 @@ pub fn init(cx: &mut App) {
         // windows) and ctrl-alt-` needs both hands.
         KeyBinding::new("alt-t", TerminalToFileFolder, None),
         KeyBinding::new("ctrl-p", OpenFileFinder, None),
+        KeyBinding::new("ctrl-,", OpenSettings, None),
+        // Zoom every text, like VSCode; ctrl-+ is ctrl-shift-= on most layouts.
+        KeyBinding::new("ctrl-=", ZoomIn, None),
+        KeyBinding::new("ctrl-+", ZoomIn, None),
+        KeyBinding::new("ctrl-shift-=", ZoomIn, None),
+        KeyBinding::new("ctrl--", ZoomOut, None),
+        KeyBinding::new("ctrl-0", ResetZoom, None),
         KeyBinding::new("ctrl-shift-p", OpenCommands, None),
         // Only in the editor: in the terminal, ctrl-g cancels the shell line.
         KeyBinding::new("ctrl-g", GoToLine, Some("EditorPanel")),
@@ -113,6 +125,8 @@ pub struct Workspace {
     git_branch: Option<SharedString>,
     /// The open palette, and where the focus goes back when it closes.
     palette: Option<(Entity<Palette>, Option<FocusHandle>, Subscription)>,
+    /// The settings page, once opened (it may have been closed since).
+    settings_page: Option<Entity<SettingsPanel>>,
     bench: Bench,
     _subscriptions: Vec<Subscription>,
 }
@@ -188,6 +202,7 @@ impl Workspace {
             explorer_at: DockPlacement::Left,
             git_branch: git_branch(&dir),
             palette: None,
+            settings_page: None,
             project_dir: dir,
             project_name,
             bench: if bench { Bench::Warmup(30) } else { Bench::Off },
@@ -197,6 +212,12 @@ impl Workspace {
         editor.focus_handle(cx).focus(window, cx);
         this.watch_git_branch(cx);
         this.watch_config(window, cx);
+        // Whatever changes the settings (the file, the zoom, the settings
+        // page), it is applied here.
+        let apply = cx.observe_global_in::<config::Settings>(window, |this, window, cx| {
+            this.apply_settings(window, cx)
+        });
+        this._subscriptions.push(apply);
         // "system" theme: now that there is a window to ask.
         config::apply_theme(Some(window), cx);
         this
@@ -244,9 +265,10 @@ impl Workspace {
                 if !settings_changed && !keymap_changed {
                     continue;
                 }
-                let alive = this.update_in(cx, |this: &mut Self, window, cx| {
-                    if settings_changed && config::reload_settings(&dir, cx) {
-                        this.apply_settings(window, cx);
+                let alive = this.update_in(cx, |_: &mut Self, _, cx| {
+                    if settings_changed {
+                        // Applied through the observer when they changed.
+                        config::reload_settings(&dir, cx);
                     }
                     if keymap_changed {
                         config::reload_keymap(&dir, cx);
@@ -270,6 +292,36 @@ impl Workspace {
             editor.update(cx, |e, cx| e.apply_settings(cx));
         }
         window.refresh();
+    }
+
+    /// ctrl-,: the settings page, in a tab of the center.
+    fn open_settings_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self
+            .settings_page
+            .clone()
+            .filter(|p| self.dock.read(cx).panel(PanelId::from(p.entity_id())).is_some());
+        let page = match open {
+            Some(page) => page,
+            None => {
+                let page = SettingsPanel::new(cx);
+                self.dock.update(cx, |d, cx| {
+                    d.add_panel_view(panel_handle(page.clone()), DockPlacement::Center, None, window, cx)
+                });
+                self.settings_page = Some(page.clone());
+                page
+            }
+        };
+        self.reveal(page, DockPlacement::Center, window, cx);
+    }
+
+    /// ctrl-= / ctrl-- / ctrl-0: one zoom step more, less, or none.
+    fn zoom(&mut self, step: Option<i32>, cx: &mut Context<Self>) {
+        let current = cx.global::<config::Settings>().ui.zoom;
+        let zoom = step.map_or(0, |s| (current + s).clamp(-6, 20));
+        if let Err(e) = config::set_setting(&["ui", "zoom"], toml_edit::value(zoom as i64), cx) {
+            cx.global_mut::<config::ConfigErrors>().settings = Some(format!("settings.toml : {e}"));
+        }
+        cx.notify();
     }
 
     fn render_status_bar(&self, cx: &App) -> Div {
@@ -457,6 +509,20 @@ impl Workspace {
         self.reveal(terminal, self.terminal_at, window, cx);
     }
 
+    /// Every action whose shortcut the settings page lets you change: the
+    /// palette's commands, plus moving panels.
+    pub(crate) fn shortcut_commands() -> Vec<PaletteCommand> {
+        let mut commands = Self::palette_commands();
+        let c = |label, action: Box<dyn Action>| PaletteCommand { label, action };
+        commands.extend([
+            c("Envoyer le panneau à gauche", Box::new(MovePanelLeft)),
+            c("Envoyer le panneau à droite", Box::new(MovePanelRight)),
+            c("Envoyer le panneau en bas", Box::new(MovePanelDown)),
+            c("Envoyer le panneau au centre", Box::new(MovePanelCenter)),
+        ]);
+        commands
+    }
+
     /// The commands listed in the palette (ctrl-shift-p), with their actions.
     fn palette_commands() -> Vec<PaletteCommand> {
         use editor_panel::{
@@ -481,8 +547,12 @@ impl Workspace {
             c("Supprimer la ligne", Box::new(DeleteLine)),
             c("Sélectionner la ligne", Box::new(SelectLine)),
             c("Sélectionner l'occurrence suivante", Box::new(SelectNextOccurrence)),
-            c("Ouvrir les réglages (settings.toml)", Box::new(OpenSettings)),
+            c("Ouvrir les réglages", Box::new(OpenSettings)),
+            c("Ouvrir settings.toml", Box::new(OpenSettingsFile)),
             c("Ouvrir les raccourcis (keymap.toml)", Box::new(OpenKeymap)),
+            c("Zoomer", Box::new(ZoomIn)),
+            c("Dézoomer", Box::new(ZoomOut)),
+            c("Réinitialiser le zoom", Box::new(ResetZoom)),
             c("Quitter", Box::new(Quit)),
         ]
     }
@@ -614,7 +684,11 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &OpenFileFinder, window, cx| this.open_palette("", window, cx)))
             .on_action(cx.listener(|this, _: &OpenCommands, window, cx| this.open_palette(">", window, cx)))
             .on_action(cx.listener(|this, _: &GoToLine, window, cx| this.open_palette(":", window, cx)))
-            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
+            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom(Some(1), cx)))
+            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(Some(-1), cx)))
+            .on_action(cx.listener(|this, _: &ResetZoom, _, cx| this.zoom(None, cx)))
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings_page(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenSettingsFile, window, cx| {
                 this.open_file(config::config_dir().join("settings.toml"), window, cx)
             }))
             .on_action(cx.listener(|this, _: &OpenKeymap, window, cx| {
@@ -1101,5 +1175,82 @@ mod tests {
         let bad = crate::config::parse_keymap("[global]\n\"ctrl-u\" = \"feather::Nope\"\n").unwrap();
         let err = cx.update(|_, cx| crate::config::apply_keymap(&bad, cx)).unwrap_err();
         assert!(err.contains("feather::Nope"), "{err}");
+    }
+
+    #[gpui_kit::test]
+    fn zoom_changes_every_text_size_and_resets(cx: &mut TestAppContext) {
+        let (_workspace, cx) = open(cx);
+        let sizes = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let s = cx.global::<crate::config::Settings>();
+                (s.ui.zoom, s.editor_font_size(), s.terminal_font_size())
+            })
+        };
+        assert_eq!(sizes(cx), (0, 13., 13.));
+        cx.simulate_keystrokes("ctrl-= ctrl-=");
+        assert_eq!(sizes(cx), (2, 15., 15.));
+        // The theme follows: the editor's font size is the zoomed one.
+        let mono = cx.update(|_, cx| f32::from(gpui_kit::component::Theme::global(cx).mono_font_size));
+        assert_eq!(mono, 15.);
+        cx.simulate_keystrokes("ctrl--");
+        assert_eq!(sizes(cx).0, 1);
+        cx.simulate_keystrokes("ctrl-0");
+        assert_eq!(sizes(cx), (0, 13., 13.));
+    }
+
+    #[gpui_kit::test]
+    fn ctrl_comma_opens_the_settings_page_once(cx: &mut TestAppContext) {
+        let (workspace, cx) = open(cx);
+        cx.simulate_keystrokes("ctrl-,");
+        cx.run_until_parked();
+        let page = cx.update(|_, cx| workspace.read(cx).settings_page.clone()).expect("settings page");
+        // Again: the same page is shown, not a second one.
+        cx.simulate_keystrokes("ctrl-1 ctrl-,");
+        cx.run_until_parked();
+        let again = cx.update(|_, cx| workspace.read(cx).settings_page.clone()).unwrap();
+        assert_eq!(page.entity_id(), again.entity_id());
+        // A change from the page lands in the settings (kept in memory in tests).
+        cx.update(|_, cx| crate::config::set_setting(&["editor", "font_size"], toml_edit::value(17.0), cx)).unwrap();
+        assert_eq!(cx.update(|_, cx| cx.global::<crate::config::Settings>().editor.font_size), 17.);
+    }
+
+    #[gpui_kit::test]
+    fn the_shortcuts_page_records_new_keys_and_resets_them(cx: &mut TestAppContext) {
+        let dir = project("rebind");
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| w.open_file(dir.join("src/main.c"), window, cx))
+        });
+        let editor = cx.update(|_, cx| workspace.read(cx).active_editor.clone().unwrap());
+        let text = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| editor.read(cx).state.read(cx).value().to_string())
+        };
+        let original = "int main(void)\n{\n}\n";
+        let toggle = "editor::ToggleComment";
+
+        // "Modifier" on Commenter, then ctrl-shift-c: recorded, nothing else happens.
+        cx.simulate_keystrokes("ctrl-,");
+        cx.run_until_parked();
+        let page = cx.update(|_, cx| workspace.read(cx).settings_page.clone()).unwrap();
+        cx.update(|_, cx| page.update(cx, |p, cx| p.start_recording(toggle.into(), "editor", cx)));
+        cx.simulate_keystrokes("ctrl-shift-c");
+        cx.run_until_parked();
+        let keys = cx.update(|_, cx| crate::config::current_keys(toggle, "editor", cx));
+        assert_eq!(keys.as_deref(), Some("ctrl-shift-c"));
+        assert_eq!(text(cx), original);
+
+        // In the editor: the new keys comment, the old ctrl-/ does nothing.
+        cx.simulate_keystrokes("ctrl-1");
+        cx.update(|_, cx| editor.read(cx).state.clone().update(cx, |s, cx| s.set_selected_range(0..0, cx)));
+        cx.simulate_keystrokes("ctrl-/");
+        assert_eq!(text(cx), original, "the old shortcut is disabled");
+        cx.simulate_keystrokes("ctrl-shift-c");
+        assert_eq!(text(cx), "// int main(void)\n{\n}\n");
+
+        // "Défaut": ctrl-/ again.
+        cx.update(|_, cx| crate::config::reset_binding(toggle, "editor", cx)).unwrap();
+        cx.simulate_keystrokes("ctrl-/");
+        assert_eq!(text(cx), original);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

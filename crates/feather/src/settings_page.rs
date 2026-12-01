@@ -1,0 +1,321 @@
+//! The settings page (ctrl-,): every setting of settings.toml, edited in
+//! place with gpui-kit's settings view. Each change is written into
+//! settings.toml, comments kept, and applied at once: the file stays the
+//! only source of truth, so editing it by hand or here is the same.
+
+use gpui_kit::{
+    component::{
+        ActiveTheme as _, Sizable as _, Theme,
+        button::{Button, ButtonVariants as _},
+        dock::{BasePanel, Panel, PanelEvent},
+        setting::{NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings as SettingsView},
+    },
+    *,
+};
+
+use crate::{
+    config::{self, Appearance, ConfigErrors, Settings},
+    workspace::Workspace,
+};
+
+pub struct SettingsPanel {
+    focus_handle: FocusHandle,
+    /// The action waiting for its new keys, with its keymap.toml section.
+    recording: Option<(SharedString, &'static str)>,
+    _interceptor: Option<Subscription>,
+}
+
+impl SettingsPanel {
+    pub fn new(cx: &mut App) -> Entity<Self> {
+        cx.new(|cx| Self { focus_handle: cx.focus_handle(), recording: None, _interceptor: None })
+    }
+
+    /// "Modifier": the next key pressed (anywhere) becomes the action's
+    /// shortcut; it is caught before any binding, so it triggers nothing.
+    pub fn start_recording(&mut self, action: SharedString, section: &'static str, cx: &mut Context<Self>) {
+        self.recording = Some((action, section));
+        let this = cx.entity().downgrade();
+        self._interceptor = Some(cx.intercept_keystrokes(move |event, _, cx| {
+            let Some(panel) = this.upgrade() else { return };
+            if panel.read(cx).recording.is_none() || event.keystroke.is_modifier_key() {
+                return;
+            }
+            cx.stop_propagation();
+            let keystroke = event.keystroke.clone();
+            panel.update(cx, |p, cx| p.finish_recording(keystroke, cx));
+        }));
+        cx.notify();
+    }
+
+    fn finish_recording(&mut self, keystroke: Keystroke, cx: &mut Context<Self>) {
+        let Some((action, section)) = self.recording.take() else { return };
+        let plain_escape = keystroke.key == "escape" && !keystroke.modifiers.modified();
+        if !plain_escape {
+            let keys = keystroke.unparse(config::host_os());
+            if let Err(e) = config::rebind(&action, section, &keys, cx) {
+                cx.global_mut::<ConfigErrors>().keymap = Some(format!("keymap.toml : {e}"));
+            }
+        }
+        // Dropped after this keystroke is done being intercepted.
+        let this = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            this.update(cx, |p, _| p._interceptor = None).ok();
+        });
+        cx.notify();
+    }
+}
+
+/// Writes one setting; a refused value (it should not happen from the
+/// page) shows in the status bar like a mistake in the file.
+fn set(keys: &'static [&'static str], value: toml_edit::Item, cx: &mut App) {
+    if let Err(e) = config::set_setting(keys, value, cx) {
+        cx.global_mut::<ConfigErrors>().settings = Some(format!("settings.toml : {e}"));
+    }
+}
+
+fn settings(cx: &App) -> &Settings {
+    cx.global::<Settings>()
+}
+
+fn number(min: f64, max: f64, step: f64) -> NumberFieldOptions {
+    NumberFieldOptions { min, max, step }
+}
+
+fn font_family(keys: &'static [&'static str], read: fn(&Settings) -> &String) -> SettingField<SharedString> {
+    SettingField::input(
+        move |cx| read(settings(cx)).clone().into(),
+        move |value: SharedString, cx| set(keys, toml_edit::value(value.as_ref()), cx),
+    )
+}
+
+fn appearance_page() -> SettingPage {
+    let theme = SettingField::dropdown(
+        vec![("dark".into(), "Sombre".into()), ("light".into(), "Clair".into()), ("system".into(), "Comme le système".into())],
+        |cx| {
+            match settings(cx).theme {
+                Appearance::Dark => "dark",
+                Appearance::Light => "light",
+                Appearance::System => "system",
+            }
+            .into()
+        },
+        |value: SharedString, cx| set(&["theme"], toml_edit::value(value.as_ref()), cx),
+    );
+    let ui_size = SettingField::number_input(
+        number(10., 28., 1.),
+        |cx| {
+            let s = settings(cx);
+            // Without a size of our own, the theme's (zoom taken out).
+            let theme_size = f32::from(Theme::global(cx).font_size) - s.ui.zoom as f32;
+            s.ui.font_size.unwrap_or(theme_size) as f64
+        },
+        |value, cx| set(&["ui", "font_size"], toml_edit::value(value), cx),
+    );
+    let zoom = SettingField::number_input(
+        number(-6., 20., 1.),
+        |cx| settings(cx).ui.zoom as f64,
+        |value, cx| set(&["ui", "zoom"], toml_edit::value(value as i64), cx),
+    );
+    SettingPage::new("Apparence").group(
+        SettingGroup::new()
+            .item(SettingItem::new("Thème", theme).description("Sombre, clair, ou comme le système."))
+            .item(SettingItem::new("Taille du texte de l'interface", ui_size).description("Onglets, explorateur, palette."))
+            .item(SettingItem::new("Zoom", zoom).description("Ajoute 1 px à tous les textes par cran (ctrl-= / ctrl-- / ctrl-0).")),
+    )
+}
+
+fn editor_page() -> SettingPage {
+    let size = SettingField::number_input(
+        number(8., 40., 1.),
+        |cx| settings(cx).editor.font_size as f64,
+        |value, cx| set(&["editor", "font_size"], toml_edit::value(value), cx),
+    );
+    let autosave = SettingField::switch(
+        |cx| settings(cx).editor.autosave_delay_ms > 0,
+        |on, cx| set(&["editor", "autosave_delay_ms"], toml_edit::value(if on { 1000 } else { 0 }), cx),
+    );
+    let delay = SettingField::number_input(
+        number(100., 10_000., 100.),
+        |cx| settings(cx).editor.autosave_delay_ms.max(100) as f64,
+        |value, cx| set(&["editor", "autosave_delay_ms"], toml_edit::value(value as i64), cx),
+    );
+    SettingPage::new("Éditeur").group(
+        SettingGroup::new()
+            .item(SettingItem::new("Police", font_family(&["editor", "font_family"], |s| &s.editor.font_family)))
+            .item(SettingItem::new("Taille", size))
+            .item(SettingItem::new("Sauvegarde automatique", autosave).description("Enregistre tout seul après la dernière frappe."))
+            .item(SettingItem::new("Délai de sauvegarde (ms)", delay)),
+    )
+}
+
+fn terminal_page() -> SettingPage {
+    let size = SettingField::number_input(
+        number(8., 40., 1.),
+        |cx| settings(cx).terminal.font_size as f64,
+        |value, cx| set(&["terminal", "font_size"], toml_edit::value(value), cx),
+    );
+    SettingPage::new("Terminal").group(
+        SettingGroup::new()
+            .item(SettingItem::new("Police", font_family(&["terminal", "font_family"], |s| &s.terminal.font_family)))
+            .item(SettingItem::new("Taille", size)),
+    )
+}
+
+/// Languages listed on the indentation page: their key in settings.toml and
+/// their name.
+const LANGUAGES: &[(&[&str; 2], &str)] = &[
+    (&["indent", "default"], "Par défaut (les autres langages)"),
+    (&["indent", "c"], "C"),
+    (&["indent", "cpp"], "C++"),
+    (&["indent", "python"], "Python"),
+    (&["indent", "rust"], "Rust"),
+    (&["indent", "bash"], "Shell"),
+    (&["indent", "make"], "Makefile"),
+    (&["indent", "markdown"], "Markdown"),
+    (&["indent", "toml"], "TOML"),
+];
+
+/// The indentation choices: "tabs:4", "spaces:2"...
+fn indent_options() -> Vec<(SharedString, SharedString)> {
+    let mut options = Vec::new();
+    for (kind, label) in [("tabs", "Tabulation"), ("spaces", "Espaces")] {
+        for width in [2, 4, 8] {
+            options.push((format!("{kind}:{width}").into(), format!("{label} ({width})").into()));
+        }
+    }
+    options
+}
+
+fn indentation_page() -> SettingPage {
+    let mut group = SettingGroup::new();
+    for &(keys, label) in LANGUAGES {
+        let language = keys[1];
+        let field = SettingField::dropdown(
+            indent_options(),
+            move |cx| {
+                let indent = settings(cx).indent(language);
+                let kind = if indent.hard_tabs { "tabs" } else { "spaces" };
+                format!("{kind}:{}", indent.tab_size).into()
+            },
+            move |value: SharedString, cx| {
+                let Some((kind, width)) = value.split_once(':') else { return };
+                let Ok(width) = width.parse::<i64>() else { return };
+                let mut table = toml_edit::InlineTable::new();
+                table.insert(kind, width.into());
+                set(keys, toml_edit::value(table), cx);
+            },
+        );
+        group = group.item(SettingItem::new(label, field));
+    }
+    SettingPage::new("Indentation").group(group)
+}
+
+/// One row per action: its name, its keys, "Modifier" and "Défaut".
+fn shortcuts_page(this: WeakEntity<SettingsPanel>, recording: Option<SharedString>, cx: &App) -> SettingPage {
+    let mut group = SettingGroup::new();
+    for command in Workspace::shortcut_commands() {
+        let action: SharedString = command.action.name().into();
+        let section = config::default_binding(&action, cx).map(|(s, _)| s).unwrap_or("global");
+        let label: SharedString = command.label.into();
+        let is_recording = recording.as_ref() == Some(&action);
+        let this = this.clone();
+        group = group.item(SettingItem::render(move |_, _, cx| {
+            let theme = cx.theme();
+            let (muted, border) = (theme.muted_foreground, theme.border);
+            let keys = config::current_keys(&action, section, cx);
+            let rebound = config::is_rebound(&action, section, cx);
+            let (edit_this, reset_this) = (this.clone(), this.clone());
+            let (edit_action, reset_action) = (action.clone(), action.clone());
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap_3()
+                .py_1()
+                .child(div().flex_1().child(label.clone()))
+                .child(
+                    div()
+                        .px_2()
+                        .py(px(2.))
+                        .rounded_sm()
+                        .border_1()
+                        .border_color(border)
+                        .font_family("JetBrainsMono Nerd Font")
+                        .text_sm()
+                        .text_color(if keys.is_some() { theme.foreground } else { muted })
+                        .child(match (is_recording, keys) {
+                            (true, _) => SharedString::from("appuie sur une touche… (Échap : annuler)"),
+                            (false, Some(keys)) => keys.into(),
+                            (false, None) => "aucun".into(),
+                        }),
+                )
+                .child(
+                    Button::new(SharedString::from(format!("edit-{edit_action}")))
+                        .label("Modifier")
+                        .small()
+                        .ghost()
+                        .on_click(move |_, _, cx| {
+                            let action = edit_action.clone();
+                            edit_this.update(cx, |p, cx| p.start_recording(action, section, cx)).ok();
+                        }),
+                )
+                .children(rebound.then(|| {
+                    Button::new(SharedString::from(format!("reset-{reset_action}")))
+                        .label("Défaut")
+                        .small()
+                        .ghost()
+                        .on_click(move |_, _, cx| {
+                            if let Err(e) = config::reset_binding(&reset_action, section, cx) {
+                                cx.global_mut::<ConfigErrors>().keymap = Some(format!("keymap.toml : {e}"));
+                            }
+                            reset_this.update(cx, |_, cx| cx.notify()).ok();
+                        })
+                }))
+        }));
+    }
+    SettingPage::new("Raccourcis").group(group)
+}
+
+impl BasePanel for SettingsPanel {
+    fn panel_name(&self) -> &'static str {
+        "Settings"
+    }
+}
+
+impl Panel for SettingsPanel {
+    fn tab_name(&self, _: &App) -> Option<SharedString> {
+        Some("Réglages".into())
+    }
+
+    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        "Réglages"
+    }
+
+    fn inner_padding(&self, _: &App) -> bool {
+        false
+    }
+}
+
+impl EventEmitter<PanelEvent> for SettingsPanel {}
+
+impl Focusable for SettingsPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for SettingsPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let this = cx.entity().downgrade();
+        let recording = self.recording.as_ref().map(|(a, _)| a.clone());
+        div().track_focus(&self.focus_handle).size_full().child(
+            SettingsView::new("feather-settings").sidebar_width(px(200.)).pages(vec![
+                appearance_page(),
+                editor_page(),
+                terminal_page(),
+                indentation_page(),
+                shortcuts_page(this, recording, cx),
+            ]),
+        )
+    }
+}

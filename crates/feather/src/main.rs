@@ -11,6 +11,7 @@ mod explorer;
 mod fuzzy;
 mod palette;
 mod perf;
+mod settings_page;
 mod terminal;
 mod workspace;
 

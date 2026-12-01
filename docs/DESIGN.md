@@ -90,11 +90,15 @@ Chaque serveur installable est décrit par une recette `github`, `npm` ou `pip`.
 
 **Plus tard :** Copilot (désactivé par défaut), mode Vim, références et renommage, formatage.
 
-**Pas prévu :** débogueur pas à pas, interface git complète, minimap, fil d'Ariane, éditeur de réglages graphique, boutique d'extensions, aperçu Markdown.
+**Pas prévu :** débogueur pas à pas, interface git complète, minimap, fil d'Ariane, boutique d'extensions, aperçu Markdown. (L'éditeur de réglages graphique était dans cette liste ; décision changée le 1er décembre 2026, voir Configuration.)
 
 ## Configuration (étape 2, faite le 1er décembre 2026)
 
-`settings.toml` et `keymap.toml` sont en place (`src/config.rs`) : créés commentés au premier lancement, relus deux fois par seconde, appliqués à chaud (thème, polices de l'éditeur et du terminal, taille de l'interface, délai de sauvegarde, indentation des fichiers ouverts, raccourcis). Les raccourcis enregistrés au démarrage (ceux de gpui-kit et de Feather) sont photographiés ; chaque rechargement repart de cette photo puis ajoute `keymap.toml`. Une erreur garde la dernière config valide et s'affiche dans la barre d'état. Restent pour l'étape 2 : les fichiers de thèmes (`themes/*.toml`), les modes d'onglets, les presets, la disposition et la reprise de session.
+`settings.toml` et `keymap.toml` sont en place (`src/config.rs`) : créés commentés au premier lancement, relus deux fois par seconde, appliqués à chaud (thème, polices de l'éditeur et du terminal, taille de l'interface, délai de sauvegarde, indentation des fichiers ouverts, raccourcis). Les raccourcis enregistrés au démarrage (ceux de gpui-kit et de Feather) sont photographiés ; chaque rechargement repart de cette photo puis ajoute `keymap.toml`. Une erreur garde la dernière config valide et s'affiche dans la barre d'état. **Page Réglages (`mod-,`), ajoutée le 1er décembre 2026 à la demande de l'utilisateur :** toute la config se modifie aussi depuis l'interface (`src/settings_page.rs`, sur la page de réglages de gpui-kit) : Apparence (thème, taille de l'interface, zoom), Éditeur (police, taille, sauvegarde automatique et délai), Terminal (police, taille), Indentation (par langage), Raccourcis (« Modifier » enregistre la prochaine touche pressée, interceptée avant tout raccourci ; « Défaut » revient au raccourci d'origine). Chaque changement est écrit dans `settings.toml` ou `keymap.toml` avec `toml_edit`, qui garde les commentaires : le fichier reste la seule source de vérité.
+
+**Zoom :** `mod-=` / `mod--` / `mod-0` règlent `[ui] zoom`, un nombre de crans qui ajoute 1 px à tous les textes (éditeur, terminal, interface) et se garde d'un lancement à l'autre ; les tailles de base ne sont pas touchées.
+
+Restent pour l'étape 2 : les fichiers de thèmes (`themes/*.toml`), les modes d'onglets, les presets, la disposition et la reprise de session.
 
 ## Idées ajoutées le 1er décembre 2026
 

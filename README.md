@@ -47,6 +47,10 @@ Clique dans le terminal ou la liste de fichiers pour lui donner le focus, puis u
 
 Au premier lancement, Feather crée deux fichiers commentés dans son dossier de config (`~/.config/feather` sous Linux, `~/Library/Application Support/feather` sous macOS, `%APPDATA%\feather` sous Windows). Ils sont rechargés dès que tu les enregistres, Feather ouvert. Une faute (clé inconnue, action inexistante) s'affiche en rouge dans la barre d'état, avec sa ligne, et la dernière config valide reste en place. La palette (`ctrl-shift-p`) les ouvre directement : « Ouvrir les réglages », « Ouvrir les raccourcis ».
 
+La page **Réglages** (`ctrl-,`) permet de tout changer sans ouvrir ces fichiers : thème, tailles, zoom, polices, sauvegarde automatique, indentation par langage, et chaque raccourci (« Modifier », puis la touche voulue ; « Défaut » pour revenir en arrière). Elle écrit dans les fichiers en gardant leurs commentaires.
+
+`ctrl-=` / `ctrl--` / `ctrl-0` zooment, dézooment et remettent le zoom à zéro (tous les textes, gardé d'un lancement à l'autre).
+
 - **`settings.toml`** : thème (`dark`, `light` ou `system`), police et taille de l'éditeur et du terminal, taille du texte de l'interface, délai de sauvegarde automatique (`0` la désactive), indentation par langage (`python = { spaces = 4 }`, `c = { tabs = 4 }`, `default = …` pour les autres).
 - **`keymap.toml`** : tes raccourcis, par section (`[global]`, `[editor]`, `[terminal]`, `[explorer]`), au format `"touches" = "action"`. `mod` vaut Cmd sur macOS et Ctrl ailleurs ; une action vide (`""`) désactive le raccourci par défaut. Le fichier créé liste en commentaire tous les raccourcis actuels avec le nom de leur action.
 

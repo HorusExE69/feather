@@ -95,9 +95,9 @@ pub struct TerminalPanel {
 
 impl TerminalPanel {
     pub fn new(cwd: PathBuf, window: &mut Window, cx: &mut App) -> Entity<Self> {
-        let settings = cx.global::<Settings>().terminal.clone();
-        let font_family: SharedString = settings.font_family.into();
-        let cell = measure_cell(&font_family, settings.font_size, window);
+        let font_size = cx.global::<Settings>().terminal_font_size();
+        let font_family: SharedString = cx.global::<Settings>().terminal.font_family.clone().into();
+        let cell = measure_cell(&font_family, font_size, window);
         cx.new(|cx| {
             let size = GridSize { cols: 80, rows: 24 };
             let (tx, mut rx) = mpsc::unbounded();
@@ -150,7 +150,7 @@ impl TerminalPanel {
                 size,
                 cell,
                 font_family,
-                font_size: settings.font_size,
+                font_size,
                 scroll_remainder: 0.,
                 title: "Terminal".into(),
                 _events: events,
@@ -161,12 +161,12 @@ impl TerminalPanel {
     /// Follows settings.toml's [terminal] font; the grid is resized on the
     /// next frame.
     pub fn apply_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let settings = cx.global::<Settings>().terminal.clone();
-        let family: SharedString = settings.font_family.into();
-        if family != self.font_family || settings.font_size != self.font_size {
-            self.cell = measure_cell(&family, settings.font_size, window);
+        let size = cx.global::<Settings>().terminal_font_size();
+        let family: SharedString = cx.global::<Settings>().terminal.font_family.clone().into();
+        if family != self.font_family || size != self.font_size {
+            self.cell = measure_cell(&family, size, window);
             self.font_family = family;
-            self.font_size = settings.font_size;
+            self.font_size = size;
             // Force a resize to the new cell size.
             self.size = GridSize { cols: 0, rows: 0 };
             cx.notify();
