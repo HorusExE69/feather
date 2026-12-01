@@ -4,7 +4,11 @@ Usage: python3 tools/dev/screenshot.py PID OUT.png
 
 Only the window of process PID is captured (matched through _NET_WM_PID),
 never another window on the screen. Needs xwininfo, xprop, xwd and Pillow.
+
+A window not yet painted shows what is under it on the screen, so a process
+started less than 3 seconds ago is refused: wait, then capture.
 """
+import os
 import struct
 import subprocess
 import sys
@@ -12,6 +16,12 @@ import sys
 from PIL import Image
 
 pid, out = sys.argv[1], sys.argv[2]
+with open(f"/proc/{pid}/stat") as stat:
+    started = int(stat.read().rsplit(")", 1)[1].split()[19])
+with open("/proc/uptime") as uptime:
+    age = float(uptime.read().split()[0]) - started / os.sysconf("SC_CLK_TCK")
+if age < 3:
+    sys.exit(f"process {pid} started {age:.1f} s ago: wait until its window is painted")
 tree = subprocess.run(["xwininfo", "-root", "-tree"], capture_output=True, text=True).stdout
 wid = None
 for line in tree.splitlines():

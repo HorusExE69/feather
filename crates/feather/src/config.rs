@@ -80,6 +80,9 @@ pub enum TabMode {
     Preview,
     /// No tab bar over the code: a strip on the side, opened on hover.
     Collapsed,
+    /// The tab bar stays, but only the active file's tab shows its name: the
+    /// others are thin slivers whose name shows while hovered.
+    Compact,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Default)]
@@ -286,8 +289,10 @@ zoom = 0
 [tabs]
 # Onglets : "normal" (un onglet par fichier), "preview" (comme VSCode : un
 # clic simple ouvre un aperçu, remplacé par le suivant tant que tu ne modifies
-# pas le fichier ou ne double-cliques pas dessus), ou "collapsed" (pas de
-# barre d'onglets : une bande sur le côté, qui s'ouvre au survol).
+# pas le fichier ou ne double-cliques pas dessus), "collapsed" (pas de
+# barre d'onglets : une bande sur le côté, qui s'ouvre au survol) ou "compact"
+# (la barre reste, mais seul l'onglet actif montre son nom : les autres sont
+# de fines barres qui affichent le leur au survol).
 # ctrl-tab / ctrl-shift-tab passent d'un fichier à l'autre dans tous les modes.
 mode = "normal"
 

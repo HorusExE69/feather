@@ -100,7 +100,7 @@ Chaque serveur installable est décrit par une recette `github`, `npm` ou `pip`.
 
 **Thèmes (faits) :** `themes/*.toml` utilise le format de thème de gpui-kit (`ThemeConfig`) écrit en TOML, toutes les clés facultatives : couleurs de l'interface (`[colors]`), de l'éditeur et de la syntaxe (`[highlight]`, `[highlight.syntax]`). `theme = "Nom"` dans `settings.toml` le choisit ; un nom inconnu est signalé et le sombre prend le relais. **Verdant** est livré dans le binaire (et copié dans `themes/` au premier lancement comme exemple) ; un fichier du même nom le remplace. Le dossier est surveillé et rechargé à chaud. Les 16 couleurs ANSI du terminal viennent des couleurs de base du thème (`base.red`, `base.red.light`, …).
 
-**Modes d'onglets (faits) :** `[tabs] mode` = `normal`, `preview` (un clic simple ouvre un aperçu en italique, remplacé par le suivant ; double-clic, `Entrée`, `mod-p` ou une modification l'épinglent ; quitter ce mode épingle tous les aperçus) ou `collapsed` (notre habillage, `src/skin.rs`, enveloppe celui de gpui-kit et masque la barre d'onglets des groupes de code ; une bande à droite du code liste les fichiers, s'ouvre au survol et un instant après `mod-tab`). `mod-tab` / `mod-shift-tab` (et `mod-pagedown` / `mod-pageup`) parcourent les fichiers ouverts dans tous les modes.
+**Modes d'onglets (faits) :** `[tabs] mode` = `normal`, `preview` (un clic simple ouvre un aperçu en italique, remplacé par le suivant ; double-clic, `Entrée`, `mod-p` ou une modification l'épinglent ; quitter ce mode épingle tous les aperçus) ou `collapsed` (notre habillage, `src/skin.rs`, enveloppe celui de gpui-kit et masque la barre d'onglets des groupes de code ; une bande à droite du code liste les fichiers, s'ouvre au survol et un instant après `mod-tab`) ou `compact` (même habillage : il dessine sa propre barre pour les groupes de code, l'onglet actif en entier, les autres en barres de 10 px ; le nom de la barre survolée s'affiche par-dessus les suivantes, dans un calque différé, sans changer la mise en page : les barres restent à leur place sous la souris, ce qui permet de les parcourir en glissant. Clic : on y va ; on peut aussi les glisser vers un autre groupe). `mod-tab` / `mod-shift-tab` (et `mod-pagedown` / `mod-pageup`) parcourent les fichiers ouverts dans tous les modes.
 
 Restent pour l'étape 2 : les presets, la disposition et la reprise de session, `feather .` en instance unique.
 
@@ -114,10 +114,7 @@ Restent pour l'étape 2 : les presets, la disposition et la reprise de session, 
 - **`alt-t` :** le terminal va dans le dossier du fichier ouvert (la ligne en cours du shell est effacée avant le `cd`) et prend le focus. Ni `alt-`` ` (GNOME s'en sert pour passer d'une fenêtre à l'autre d'une même application), ni `ctrl-alt-`` ` (impossible d'une main).
 
 **Pour plus tard, à leur étape :**
-- **Trois modes d'onglets (étape 2, avec `settings.toml`) :**
-  - normal (l'actuel) ;
-  - aperçu, comme VSCode : un clic simple ouvre le fichier en aperçu, remplacé par le prochain aperçu, jusqu'à ce qu'on le modifie ou qu'on double-clique dessus ;
-  - replié : les onglets sont réduits sur le côté, visibles au survol, et on passe de l'un à l'autre au clavier.
+- **Modes d'onglets : faits** (normal, aperçu, replié, et compact ajouté ensuite : la barre reste, seul l'onglet actif montre son nom, les autres au survol). Voir « Configuration ».
 - **Presets (étape 2) :** un preset est un jeu de réglages nommé (`presets/speed.toml` par exemple). Créer un preset crée automatiquement son option de ligne de commande : `fth --speed mon-projet/` ouvre avec ce preset.
 - **Flèches d'erreurs hors écran (étape 3) :** une flèche en haut de l'éditeur pour les erreurs au-dessus de la partie visible, une en bas pour celles en dessous. Plus la flèche est à droite, plus l'erreur est loin. Survol : la ligne ; une touche : le détail de l'erreur ; un clic : on y va.
 - **Extension Python qui ajoute les types (étape 4) :** ajoute automatiquement les annotations de type à un fichier Python, comme un formateur. Ce sera une extension Lua appuyée sur un outil existant (à choisir), et un bon exemple pour le SKILL.
@@ -213,3 +210,4 @@ Mêmes conditions, fichier de 300 lignes, médiane de 5 lancements : lancement *
 5. **La taille du projet.** Aucune finition avant l'étape 3.
 6. **Pas de signature payante :** macOS et Windows affichent un avertissement au premier lancement.
 7. **Une dépendance patchée :** `vendor/gpui-base` est gpui-base 0.11.0 avec une ligne changée (pas de guide d'indentation en colonne 0). À refaire à chaque mise à jour de gpui-kit, procédure dans `vendor/PATCHES.md`.
+8. **Fichier marqué modifié sans modification (vu une fois).** Le 1er décembre 2026, un fichier tout juste ouvert a affiché `●` puis a été réenregistré à l'identique, avec deux fenêtres Feather ouvertes en même temps sur les mêmes fichiers ; pas reproduit avec une seule fenêtre. Piste : un `InputEvent::Change` sans vraie modification (méthode de saisie au changement de focus ?). À vérifier à l'étape 3 ; au pire, ne rien écrire si le texte n'a pas changé.

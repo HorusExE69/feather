@@ -141,12 +141,14 @@ fn editor_page() -> SettingPage {
             ("normal".into(), "Un onglet par fichier".into()),
             ("preview".into(), "Aperçu (comme VSCode)".into()),
             ("collapsed".into(), "Repliés sur le côté".into()),
+            ("compact".into(), "Compacts en haut (nom au survol)".into()),
         ],
         |cx| {
             match settings(cx).tabs.mode {
                 config::TabMode::Normal => "normal",
                 config::TabMode::Preview => "preview",
                 config::TabMode::Collapsed => "collapsed",
+                config::TabMode::Compact => "compact",
             }
             .into()
         },
@@ -155,7 +157,7 @@ fn editor_page() -> SettingPage {
     SettingPage::new("Éditeur").group(
         SettingGroup::new()
             .item(SettingItem::new("Onglets", tabs).description(
-                "Aperçu : un clic simple ouvre un aperçu remplacé par le suivant. Repliés : une bande sur le côté, au survol.",
+                "Aperçu : un clic simple ouvre un aperçu remplacé par le suivant. Repliés : une bande sur le côté, au survol. Compacts : seul l'onglet actif montre son nom, les autres au survol.",
             ))
             .item(SettingItem::new("Police", font_family(&["editor", "font_family"], |s| &s.editor.font_family)))
             .item(SettingItem::new("Taille", size))

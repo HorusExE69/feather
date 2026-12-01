@@ -141,9 +141,9 @@ pub struct Workspace {
     palette: Option<(Entity<Palette>, Option<FocusHandle>, Subscription)>,
     /// The settings page, once opened (it may have been closed since).
     settings_page: Option<Entity<SettingsPanel>>,
-    /// Collapsed tab mode, shared with the skin (which then hides the code's
-    /// tab bars).
-    tabs_collapsed: Rc<Cell<bool>>,
+    /// The tab mode, shared with the skin (which hides the code's tab bars in
+    /// collapsed mode and draws its own in compact mode).
+    tab_mode: Rc<Cell<config::TabMode>>,
     /// The collapsed mode's side strip: open while hovered, or for a moment
     /// after switching files from the keyboard.
     strip_hovered: bool,
@@ -179,11 +179,11 @@ impl Workspace {
         let explorer = ExplorerPanel::new(dir.clone(), cx);
 
         let mut skin = None;
-        let tabs_collapsed = Rc::new(Cell::new(false));
+        let tab_mode = Rc::new(Cell::new(config::TabMode::default()));
         let dock = cx.new(|cx| {
             let s = DockSkin::new(cx);
             skin = Some(s.clone());
-            DockArea::new("feather", Some(1), window, cx).with_renderer(FeatherSkin::new(s, tabs_collapsed.clone()))
+            DockArea::new("feather", Some(1), window, cx).with_renderer(FeatherSkin::new(s, tab_mode.clone()))
         });
         // Only once the dock exists: these settings notify it.
         if let Some(skin) = skin {
@@ -225,7 +225,7 @@ impl Workspace {
             git_branch: git_branch(&dir),
             palette: None,
             settings_page: None,
-            tabs_collapsed,
+            tab_mode,
             strip_hovered: false,
             strip_flash_until: None,
             project_dir: dir,
@@ -322,7 +322,7 @@ impl Workspace {
     fn apply_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         config::apply_theme(Some(window), cx);
         let mode = cx.global::<config::Settings>().tabs.mode;
-        self.tabs_collapsed.set(mode == config::TabMode::Collapsed);
+        self.tab_mode.set(mode);
         if mode != config::TabMode::Preview {
             // Leaving preview mode: every preview tab stays, for good.
             for editor in &self.editors {
@@ -531,7 +531,7 @@ impl Workspace {
             .unwrap_or(0);
         let next = (current as isize + step).rem_euclid(editors.len() as isize) as usize;
         self.reveal(editors[next].clone(), DockPlacement::Center, window, cx);
-        if self.tabs_collapsed.get() {
+        if self.tab_mode.get() == config::TabMode::Collapsed {
             self.flash_strip(cx);
         }
     }
@@ -550,7 +550,7 @@ impl Workspace {
     /// Collapsed tab mode: a thin strip on the right of the code, opened on
     /// hover, listing the open files.
     fn render_tab_strip(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        if !self.tabs_collapsed.get() {
+        if self.tab_mode.get() != config::TabMode::Collapsed {
             return None;
         }
         let editors = self.open_editors(cx);
@@ -977,7 +977,7 @@ mod tests {
     // No glob import here: with test-support, `gpui_kit::*` also exports
     // GPUI's `test` macro, which would shadow Rust's own #[test].
     use gpui_kit::{
-        Entity, Focusable as _, TestAppContext, VisualTestContext, component::dock::DockPlacement,
+        Entity, Focusable as _, Modifiers, TestAppContext, VisualTestContext, component::dock::DockPlacement, px,
     };
 
     use super::{Workspace, init};
@@ -1539,10 +1539,43 @@ mod tests {
         assert_eq!(active(cx), "Makefile");
 
         cx.update(|_, cx| crate::config::set_setting(&["tabs", "mode"], toml_edit::value("collapsed"), cx)).unwrap();
-        assert!(cx.update(|_, cx| workspace.read(cx).tabs_collapsed.get()));
+        assert!(cx.update(|_, cx| workspace.read(cx).tab_mode.get() == crate::config::TabMode::Collapsed));
         cx.simulate_keystrokes("ctrl-tab");
         let flashing = cx.update(|_, cx| workspace.read(cx).strip_flash_until.is_some());
         assert!(flashing, "switching files shows the strip for a moment");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn compact_mode_names_a_sliver_on_hover_and_opens_it_on_click(cx: &mut TestAppContext) {
+        let dir = project("compact");
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.update(|_, cx| crate::config::set_setting(&["tabs", "mode"], toml_edit::value("compact"), cx)).unwrap();
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| {
+                w.open_file(dir.join("src/main.c"), window, cx);
+                w.open_file(dir.join("Makefile"), window, cx);
+            })
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| workspace.read(cx).tab_mode.get() == crate::config::TabMode::Compact));
+
+        // main.c is a sliver, Makefile (active) is a full tab.
+        let sliver = cx.debug_bounds("compact-tab-0").expect("the inactive file is a sliver");
+        assert!(sliver.size.width < px(20.), "a sliver is thin: {:?}", sliver.size);
+        assert!(cx.debug_bounds("compact-tab-1").is_none(), "the active file is not a sliver");
+        assert!(cx.debug_bounds("compact-label").is_none(), "no name shown before hovering");
+
+        cx.simulate_mouse_move(sliver.center(), None, Modifiers::none());
+        cx.run_until_parked();
+        let label = cx.debug_bounds("compact-label").expect("hovering a sliver shows its name");
+        assert_eq!(label.origin, sliver.origin, "the name starts at the sliver");
+        assert!(label.size.width > sliver.size.width);
+
+        cx.simulate_click(sliver.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("compact-tab-0").is_none(), "the clicked file is now the full tab");
+        assert!(cx.debug_bounds("compact-tab-1").is_some(), "the other one became a sliver");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1556,6 +1589,6 @@ mod tests {
         });
         let (workspace, cx) = cx.add_window_view(|window, cx| Workspace::new(None, false, window, cx));
         cx.run_until_parked();
-        assert!(cx.update(|_, cx| workspace.read(cx).tabs_collapsed.get()));
+        assert!(cx.update(|_, cx| workspace.read(cx).tab_mode.get() == crate::config::TabMode::Collapsed));
     }
 }
