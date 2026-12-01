@@ -5,7 +5,7 @@
 
 use gpui_kit::{
     component::{
-        ActiveTheme as _, Sizable as _, Theme,
+        ActiveTheme as _, Sizable as _,
         button::{Button, ButtonVariants as _},
         dock::{BasePanel, Panel, PanelEvent},
         setting::{NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage, Settings as SettingsView},
@@ -104,10 +104,8 @@ fn appearance_page() -> SettingPage {
     let ui_size = SettingField::number_input(
         number(10., 28., 1.),
         |cx| {
-            let s = settings(cx);
-            // Without a size of our own, the theme's (zoom taken out).
-            let theme_size = f32::from(Theme::global(cx).font_size) - s.ui.zoom as f32;
-            s.ui.font_size.unwrap_or(theme_size) as f64
+            // Without a size of our own, the theme's original one.
+            settings(cx).ui.font_size.unwrap_or(config::ui_default_font_size(cx)) as f64
         },
         |value, cx| set(&["ui", "font_size"], toml_edit::value(value), cx),
     );
@@ -120,7 +118,7 @@ fn appearance_page() -> SettingPage {
         SettingGroup::new()
             .item(SettingItem::new("Thème", theme).description("Sombre, clair, ou comme le système."))
             .item(SettingItem::new("Taille du texte de l'interface", ui_size).description("Onglets, explorateur, palette."))
-            .item(SettingItem::new("Zoom", zoom).description("Ajoute 1 px à tous les textes par cran (ctrl-= / ctrl-- / ctrl-0).")),
+            .item(SettingItem::new("Zoom du code", zoom).description("Agrandit le texte de l'éditeur de 1 px par cran (ctrl-= / ctrl-- / ctrl-0).")),
     )
 }
 

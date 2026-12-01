@@ -1178,24 +1178,27 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn zoom_changes_every_text_size_and_resets(cx: &mut TestAppContext) {
+    fn zoom_changes_the_code_only_and_goes_back_exactly(cx: &mut TestAppContext) {
         let (_workspace, cx) = open(cx);
+        // (zoom, editor size, terminal size, interface size)
         let sizes = |cx: &mut VisualTestContext| {
             cx.update(|_, cx| {
                 let s = cx.global::<crate::config::Settings>();
-                (s.ui.zoom, s.editor_font_size(), s.terminal_font_size())
+                let theme = gpui_kit::component::Theme::global(cx);
+                (s.ui.zoom, f32::from(theme.mono_font_size), s.terminal_font_size(), f32::from(theme.font_size))
             })
         };
-        assert_eq!(sizes(cx), (0, 13., 13.));
-        cx.simulate_keystrokes("ctrl-= ctrl-=");
-        assert_eq!(sizes(cx), (2, 15., 15.));
-        // The theme follows: the editor's font size is the zoomed one.
-        let mono = cx.update(|_, cx| f32::from(gpui_kit::component::Theme::global(cx).mono_font_size));
-        assert_eq!(mono, 15.);
-        cx.simulate_keystrokes("ctrl--");
-        assert_eq!(sizes(cx).0, 1);
-        cx.simulate_keystrokes("ctrl-0");
-        assert_eq!(sizes(cx), (0, 13., 13.));
+        let start = sizes(cx);
+        assert_eq!(start.0, 0);
+        cx.simulate_keystrokes("ctrl-= ctrl-= ctrl-=");
+        let zoomed = sizes(cx);
+        assert_eq!((zoomed.0, zoomed.1), (3, start.1 + 3.), "the code grows");
+        assert_eq!((zoomed.2, zoomed.3), (start.2, start.3), "terminal and interface do not");
+        // Back down, step by step: exactly where it started, nothing drifts.
+        cx.simulate_keystrokes("ctrl-- ctrl-- ctrl--");
+        assert_eq!(sizes(cx), start);
+        cx.simulate_keystrokes("ctrl-= ctrl-= ctrl-0");
+        assert_eq!(sizes(cx), start, "ctrl-0 resets everything");
     }
 
     #[gpui_kit::test]

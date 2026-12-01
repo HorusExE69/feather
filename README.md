@@ -49,7 +49,7 @@ Au premier lancement, Feather crée deux fichiers commentés dans son dossier de
 
 La page **Réglages** (`ctrl-,`) permet de tout changer sans ouvrir ces fichiers : thème, tailles, zoom, polices, sauvegarde automatique, indentation par langage, et chaque raccourci (« Modifier », puis la touche voulue ; « Défaut » pour revenir en arrière). Elle écrit dans les fichiers en gardant leurs commentaires.
 
-`ctrl-=` / `ctrl--` / `ctrl-0` zooment, dézooment et remettent le zoom à zéro (tous les textes, gardé d'un lancement à l'autre).
+`ctrl-=` / `ctrl--` / `ctrl-0` zooment, dézooment et remettent le zoom à zéro. Seul le code zoome (pas l'explorateur, les onglets ni le terminal), et le zoom est gardé d'un lancement à l'autre.
 
 - **`settings.toml`** : thème (`dark`, `light` ou `system`), police et taille de l'éditeur et du terminal, taille du texte de l'interface, délai de sauvegarde automatique (`0` la désactive), indentation par langage (`python = { spaces = 4 }`, `c = { tabs = 4 }`, `default = …` pour les autres).
 - **`keymap.toml`** : tes raccourcis, par section (`[global]`, `[editor]`, `[terminal]`, `[explorer]`), au format `"touches" = "action"`. `mod` vaut Cmd sur macOS et Ctrl ailleurs ; une action vide (`""`) désactive le raccourci par défaut. Le fichier créé liste en commentaire tous les raccourcis actuels avec le nom de leur action.

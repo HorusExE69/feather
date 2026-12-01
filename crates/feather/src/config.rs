@@ -73,8 +73,8 @@ impl Default for TerminalSettings {
 pub struct UiSettings {
     /// Text size of the interface; the theme's own when absent.
     pub font_size: Option<f32>,
-    /// Zoom steps (ctrl-= / ctrl-- / ctrl-0): each one adds 1 px to every
-    /// text size (editor, terminal, interface), kept between launches.
+    /// Zoom steps of the code (ctrl-= / ctrl-- / ctrl-0): each one adds 1 px
+    /// to the editor's text only, kept between launches.
     pub zoom: i32,
 }
 
@@ -140,8 +140,9 @@ impl Settings {
         (self.editor.font_size + self.ui.zoom as f32).max(6.)
     }
 
+    /// The terminal does not zoom: only the code does.
     pub fn terminal_font_size(&self) -> f32 {
-        (self.terminal.font_size + self.ui.zoom as f32).max(6.)
+        self.terminal.font_size.max(6.)
     }
 
     /// The indentation of a language: its own entry, else "default", else a
@@ -262,7 +263,8 @@ font_size = 13
 [ui]
 # Taille du texte de l'interface (onglets, explorateur, palette).
 # font_size = 14
-# Zoom (ctrl-= / ctrl-- / ctrl-0) : chaque cran ajoute 1 px à tous les textes.
+# Zoom du code (ctrl-= / ctrl-- / ctrl-0) : chaque cran ajoute 1 px au texte
+# de l'éditeur seulement (pas à l'interface ni au terminal).
 zoom = 0
 
 # Indentation par langage : { tabs = 4 } ou { spaces = 4 }.
@@ -367,6 +369,8 @@ fn compact(error: &str) -> String {
 /// Loads both files at startup (writing them first if missing). Tests run
 /// on the defaults and never touch the user's files.
 pub fn load(cx: &mut App) {
+    let original = f32::from(Theme::global(cx).font_size);
+    cx.set_global(UiDefaults(original));
     cx.set_global(Settings::default());
     cx.set_global(ConfigErrors::default());
     if cfg!(test) {
@@ -423,12 +427,22 @@ pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
             .unwrap_or(true),
     };
     Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
+    let ui_size = settings.ui.font_size.unwrap_or(ui_default_font_size(cx)).max(8.);
     let theme = Theme::global_mut(cx);
     theme.mono_font_family = settings.editor.font_family.clone().into();
     theme.mono_font_size = px(settings.editor_font_size());
-    // Theme::change restored the theme's own interface size: zoom from it.
-    let base = settings.ui.font_size.unwrap_or(f32::from(theme.font_size));
-    theme.font_size = px((base + settings.ui.zoom as f32).max(8.));
+    // Always from the theme's original size (captured at startup): starting
+    // from the current one would pile every change onto the previous ones.
+    theme.font_size = px(ui_size);
+}
+
+/// The interface text size of the theme before any setting touched it.
+pub struct UiDefaults(pub f32);
+
+impl Global for UiDefaults {}
+
+pub fn ui_default_font_size(cx: &App) -> f32 {
+    cx.try_global::<UiDefaults>().map(|d| d.0).unwrap_or(16.)
 }
 
 /// Where settings.toml lives; `None` in tests, where changes stay in memory.
@@ -642,9 +656,9 @@ mod tests {
     }
 
     #[test]
-    fn zoom_adds_to_every_text_size() {
+    fn zoom_adds_to_the_code_only() {
         let s = Settings::parse("[editor]\nfont_size = 13\n[terminal]\nfont_size = 12\n[ui]\nzoom = 2\n").unwrap();
-        assert_eq!((s.editor_font_size(), s.terminal_font_size()), (15., 14.));
+        assert_eq!((s.editor_font_size(), s.terminal_font_size()), (15., 12.), "only the code zooms");
     }
 
     #[test]
