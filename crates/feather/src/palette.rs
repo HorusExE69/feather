@@ -59,6 +59,8 @@ pub struct Palette {
     commands: Vec<PaletteCommand>,
     /// The current results: indexes into `files` or `commands`.
     results: Vec<usize>,
+    /// Replaces the file search's placeholder (e.g. "Ouvrir à côté").
+    prompt: Option<&'static str>,
 }
 
 /// Every file of the project, hidden files and build folders left out.
@@ -108,10 +110,16 @@ impl Palette {
             if !query.is_empty() {
                 state.update(cx, |s, cx| s.set_query(query, window, cx));
             }
-            let mut this = Self { state, query: query.to_string(), files, commands, results: Vec::new() };
+            let mut this =
+                Self { state, query: query.to_string(), files, commands, results: Vec::new(), prompt: None };
             this.refresh();
             this
         })
+    }
+
+    pub fn set_prompt(&mut self, prompt: &'static str, cx: &mut Context<Self>) {
+        self.prompt = Some(prompt);
+        cx.notify();
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
@@ -270,7 +278,7 @@ impl Render for Palette {
             this.update(cx, |_, cx| cx.emit(PaletteEvent::Dismissed)).ok();
         };
         let placeholder = match self.mode() {
-            Mode::Files => "Chercher un fichier  (> commandes, : ligne)",
+            Mode::Files => self.prompt.unwrap_or("Chercher un fichier  (> commandes, : ligne)"),
             Mode::Commands => "Chercher une commande",
             Mode::Line => "Numéro de ligne",
         };

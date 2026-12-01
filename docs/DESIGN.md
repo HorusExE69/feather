@@ -118,7 +118,7 @@ Restent pour l'étape 2 : les presets, la disposition et la reprise de session, 
 - **Presets (étape 2) :** un preset est un jeu de réglages nommé (`presets/speed.toml` par exemple). Créer un preset crée automatiquement son option de ligne de commande : `fth --speed mon-projet/` ouvre avec ce preset.
 - **Flèches d'erreurs hors écran (étape 3) :** une flèche en haut de l'éditeur pour les erreurs au-dessus de la partie visible, une en bas pour celles en dessous. Plus la flèche est à droite, plus l'erreur est loin. Survol : la ligne ; une touche : le détail de l'erreur ; un clic : on y va.
 - **Extension Python qui ajoute les types (étape 4) :** ajoute automatiquement les annotations de type à un fichier Python, comme un formateur. Ce sera une extension Lua appuyée sur un outil existant (à choisir), et un bon exemple pour le SKILL.
-- **Fenêtres côte à côte (split), demandé à nouveau le 1er décembre 2026 :** deux fichiers (ou plus) visibles en même temps, à gauche et à droite ou en haut et en bas, chacun avec ses onglets. Prévu à l'étape 5 (« découpage »), à avancer si l'envie presse.
+- **Split (fait le 1er décembre 2026, avancé de l'étape 5) :** `mod-\` ouvre la recherche de fichier, et le fichier choisi va dans une nouvelle zone de code à droite de la zone actuelle (`mod-shift-\` : en dessous) ; déjà ouvert ailleurs, il y est déplacé, et seul dans sa zone, il reste où il est. `mod-1` à `mod-4` vont dans les zones (ordre de l'arbre : gauche à droite, haut en bas) ; dans une zone dont l'onglet affiché n'est pas un fichier (réglages, terminal), le focus va à son dernier fichier, donc `mod-1` reste « revenir au code ». `mod-2` quand il n'y a qu'une zone ouvre la recherche pour la créer. Un fichier ouvert va dans la zone en cours (celle de l'éditeur qui a le focus, sinon du dernier utilisé), `mod-tab` tourne dans cette zone, et `mod-w` laisse le dock donner le focus au fichier suivant de la même zone. Un fichier n'a qu'une vue : l'afficher dans deux zones demanderait deux vues sur un même texte, ce que l'éditeur de gpui-kit ne fait pas (à revoir si besoin).
 - **Ordre libre dans l'explorateur (étape 5) :** glisser un fichier ou un dossier pour le ranger où l'on veut. L'ordre choisi est mémorisé par dossier.
 
 ## Objectifs de performance
@@ -153,7 +153,7 @@ Il n'y a pas de date. Chaque étape se termine par quelque chose de testable et 
 | 2 | Le cœur : explorateur, onglets, `mod-p`, palette, config rechargée à chaud, thèmes, **modes d'onglets**, **presets**, reprise de session, `feather .` | utilisable sans autocomplétion |
 | 3 | LSP : installation automatique, autocomplétion, erreurs, survol, définition, **flèches d'erreurs hors écran** | on remplace VSCode |
 | 4 | Extensions Lua : API, rechargement à chaud, extensions 42, **extension Python qui ajoute les types**, `--check`, `--dump-api` | écrire ses propres extensions |
-| 5 | Finitions : animations (dont le déplacement des panneaux), transparence, Verdant, git, recherche, découpage, mode zen, **ordre libre dans l'explorateur**, icône | — |
+| 5 | Finitions : animations (dont le déplacement des panneaux), transparence, Verdant, git, recherche, mode zen, **ordre libre dans l'explorateur**, icône | — |
 | 6 | Distribution : versions automatiques, `install.sh`, installeur Windows, synchronisation, README et SKILL | installation en une commande |
 
 ## Développer sur un poste 42

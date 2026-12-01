@@ -8,12 +8,15 @@ use std::{
 };
 
 use gpui_kit::{
-    base::actions::{SelectDown, SelectUp},
+    base::{
+        Placement,
+        actions::{SelectDown, SelectUp},
+    },
     component::{
         ActiveTheme as _, Icon, TitleBar,
         dock::{
-            BasePanel, DockArea, DockLayout, DockPlacement, DockSkin, Panel, PanelId, PanelStyle,
-            panel_handle,
+            BasePanel, DockArea, DockLayout, DockPlacement, DockSkin, InsertTarget, NodeId, PaneRef, Panel,
+            PanelId, PanelStyle, panel_handle,
         },
     },
     prelude::FluentBuilder as _,
@@ -56,6 +59,12 @@ actions!(
         MovePanelRight,
         MovePanelDown,
         MovePanelCenter,
+        OpenBeside,
+        OpenBelow,
+        FocusGroup1,
+        FocusGroup2,
+        FocusGroup3,
+        FocusGroup4,
     ]
 );
 
@@ -85,7 +94,16 @@ pub fn init(cx: &mut App) {
         // Only in the editor: in the terminal, ctrl-g cancels the shell line.
         KeyBinding::new("ctrl-g", GoToLine, Some("EditorPanel")),
         KeyBinding::new("ctrl-b", ToggleExplorer, None),
-        KeyBinding::new("ctrl-1", FocusEditor, None),
+        // Like VSCode: ctrl-1 to ctrl-4 go to the code areas, left to right
+        // then top to bottom (ctrl-1 with a single one: back to the code).
+        KeyBinding::new("ctrl-1", FocusGroup1, None),
+        KeyBinding::new("ctrl-2", FocusGroup2, None),
+        KeyBinding::new("ctrl-3", FocusGroup3, None),
+        KeyBinding::new("ctrl-4", FocusGroup4, None),
+        // Split: pick a file, it opens in a new area beside or below.
+        KeyBinding::new("ctrl-\\", OpenBeside, None),
+        KeyBinding::new("ctrl-shift-\\", OpenBelow, None),
+        KeyBinding::new("ctrl-|", OpenBelow, None),
         KeyBinding::new("ctrl-shift-e", FocusExplorer, None),
         KeyBinding::new("ctrl-q", Quit, None),
         // Only in the editor: in the terminal, ctrl-w deletes the last word.
@@ -149,6 +167,9 @@ pub struct Workspace {
     git_branch: Option<SharedString>,
     /// The open palette, and where the focus goes back when it closes.
     palette: Option<(Entity<Palette>, Option<FocusHandle>, Subscription)>,
+    /// Opened with ctrl-\ or ctrl-shift-\: the chosen file goes into a new
+    /// area on that side of the current one.
+    palette_split: Option<Placement>,
     /// The settings page, once opened (it may have been closed since).
     settings_page: Option<Entity<SettingsPanel>>,
     /// The tab mode, shared with the skin (which hides the code's tab bars in
@@ -236,6 +257,7 @@ impl Workspace {
             explorer_at: DockPlacement::Left,
             git_branch: git_branch(&dir),
             palette: None,
+            palette_split: None,
             settings_page: None,
             tab_mode,
             strip_hovered: false,
@@ -446,6 +468,90 @@ impl Workspace {
         self.dock.read(cx).panel(PanelId::from(editor.entity_id())).is_some()
     }
 
+    /// The code areas (the center's tab groups) in layout order: left to
+    /// right, top to bottom. Each with its panels, in tab order.
+    fn center_groups(&self, cx: &App) -> Vec<(NodeId, Vec<PanelId>)> {
+        let mut groups = Vec::new();
+        if let Some(tree) = self.dock.read(cx).layout(DockPlacement::Center) {
+            tree.root().walk(&mut |node| {
+                if let PaneRef::Tabs { panels, .. } = node.kind() {
+                    groups.push((node.id(), panels.to_vec()));
+                }
+            });
+        }
+        groups
+    }
+
+    /// The code area being worked in: the focused editor's, else the last
+    /// active editor's.
+    fn current_group(&self, window: &Window, cx: &App) -> Option<NodeId> {
+        let editor = self
+            .editors
+            .iter()
+            .find(|e| e.focus_handle(cx).contains_focused(window, cx) && self.is_in_dock(e, cx))
+            .or(self.active_editor.as_ref().filter(|e| self.is_in_dock(e, cx)))?;
+        let id = PanelId::from(editor.entity_id());
+        self.dock.read(cx).layout(DockPlacement::Center)?.find_panel_node(id)
+    }
+
+    /// ctrl-1 to ctrl-4: the focus goes to the shown file of area `n` (from
+    /// 0). The area just after the last one does not exist yet: the file
+    /// finder opens, and the chosen file makes it.
+    fn focus_group(&mut self, n: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let groups = self.center_groups(cx);
+        if n == groups.len() && n > 0 {
+            self.open_split_palette(Placement::Right, window, cx);
+            return;
+        }
+        let Some((node, panels)) = groups.get(n) else {
+            if n == 0 {
+                self.focus_editor(window, cx);
+            }
+            return;
+        };
+        let shown = self
+            .dock
+            .read(cx)
+            .layout(DockPlacement::Center)
+            .and_then(|t| t.find_node(*node))
+            .and_then(|node| match node.kind() {
+                PaneRef::Tabs { panels, active_ix } => panels.get(active_ix).copied(),
+                PaneRef::Split { .. } => None,
+            })
+            .or(panels.first().copied());
+        // Back to the code: the area's shown file, or when another tab is
+        // shown there (the settings, a terminal), the area's last file used.
+        let editor_of = |id: PanelId| self.editors.iter().find(|e| PanelId::from(e.entity_id()) == id).cloned();
+        let editor = shown.and_then(editor_of).or_else(|| {
+            self.active_editor
+                .clone()
+                .filter(|e| panels.contains(&PanelId::from(e.entity_id())))
+                .or_else(|| panels.iter().find_map(|id| editor_of(*id)))
+        });
+        match editor {
+            Some(editor) => self.reveal(editor, DockPlacement::Center, window, cx),
+            None => {
+                if let Some(view) = shown.and_then(|id| self.dock.read(cx).panel(id).cloned()) {
+                    view.focus_handle(cx).focus(window, cx);
+                }
+            }
+        }
+    }
+
+    /// ctrl-\ / ctrl-shift-\: the file finder, for a new area beside or
+    /// below the current one.
+    fn open_split_palette(&mut self, side: Placement, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_palette("", window, cx);
+        self.palette_split = Some(side);
+        if let Some((palette, _, _)) = &self.palette {
+            let prompt = match side {
+                Placement::Bottom => "Ouvrir en dessous : chercher un fichier",
+                _ => "Ouvrir à côté : chercher un fichier",
+            };
+            palette.update(cx, |p, cx| p.set_prompt(prompt, cx));
+        }
+    }
+
     /// Opens a file in a tab of the center for good, or shows it.
     pub fn open_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.open_file_as(path, false, window, cx)
@@ -456,14 +562,41 @@ impl Workspace {
     /// `preview` open replaces the previous preview tab; opening a previewed
     /// file for good pins it.
     pub fn open_file_as(&mut self, path: PathBuf, preview: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_file_in(path, preview, None, window, cx)
+    }
+
+    /// Opens a file in the current code area, or with `split`, in a new area
+    /// on that side of it. A file already open is shown where it is, or
+    /// moved into the new area.
+    fn open_file_in(
+        &mut self,
+        path: PathBuf,
+        preview: bool,
+        split: Option<Placement>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let path = path.canonicalize().unwrap_or(path);
-        let preview = preview && cx.global::<config::Settings>().tabs.mode == config::TabMode::Preview;
+        // A file opened into a new area is opened for good.
+        let preview =
+            preview && split.is_none() && cx.global::<config::Settings>().tabs.mode == config::TabMode::Preview;
+        let target = self.current_group(window, cx);
         let existing = self.editors.iter().find(|e| {
             e.read(cx).path() == Some(path.as_path()) && self.is_in_dock(e, cx)
         });
         if let Some(editor) = existing.cloned() {
             if !preview {
                 editor.update(cx, |e, cx| e.set_preview(false, cx));
+            }
+            let id = PanelId::from(editor.entity_id());
+            if let (Some(placement), Some(node)) = (split, target) {
+                // Not beside itself: a file alone in its area stays there.
+                let alone = self.center_groups(cx).iter().any(|(n, panels)| *n == node && panels == &[id]);
+                if !alone {
+                    self.dock.update(cx, |d, cx| {
+                        d.move_panel(id, InsertTarget::Split { node, placement, size: None }, window, cx)
+                    });
+                }
             }
             self.reveal(editor, DockPlacement::Center, window, cx);
             return;
@@ -484,8 +617,22 @@ impl Workspace {
         let blank = replaced;
         let editor = EditorPanel::new(Some(path), window, cx);
         editor.update(cx, |e, cx| e.set_preview(preview, cx));
+        let id = PanelId::from(editor.entity_id());
         self.dock.update(cx, |d, cx| {
+            // Added to the first area, then moved where it belongs.
             d.add_panel_view(panel_handle(editor.clone()), DockPlacement::Center, None, window, cx);
+            if let Some(node) = target {
+                let landed = d.layout(DockPlacement::Center).and_then(|t| t.find_panel_node(id));
+                match split {
+                    Some(placement) => {
+                        d.move_panel(id, InsertTarget::Split { node, placement, size: None }, window, cx)
+                    }
+                    None if landed != Some(node) => {
+                        d.move_panel(id, InsertTarget::Tabs { node, ix: None, activate: true }, window, cx)
+                    }
+                    None => {}
+                }
+            }
             for old in blank {
                 d.remove_panel(old, window, cx);
             }
@@ -534,7 +681,14 @@ impl Workspace {
     /// ctrl-tab / ctrl-shift-tab: the next or previous open file. In
     /// collapsed mode the side strip shows for a moment.
     fn cycle_tab(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let editors = self.open_editors(cx);
+        // Within the current code area, like VSCode.
+        let mut editors = self.open_editors(cx);
+        if let Some(node) = self.current_group(window, cx) {
+            if let Some((_, panels)) = self.center_groups(cx).into_iter().find(|(n, _)| *n == node) {
+                editors.retain(|e| panels.contains(&PanelId::from(e.entity_id())));
+                editors.sort_by_key(|e| panels.iter().position(|p| *p == PanelId::from(e.entity_id())));
+            }
+        }
         if editors.is_empty() {
             return;
         }
@@ -660,7 +814,11 @@ impl Workspace {
             .cloned();
         let Some(editor) = focused else { return };
         self.dock.update(cx, |d, cx| d.remove_panel(editor, window, cx));
-        self.focus_editor(window, cx);
+        // The dock gives the focus to the next file of the same area; when
+        // there is none left anywhere, to the last file used.
+        if !self.editors.iter().any(|e| e.focus_handle(cx).contains_focused(window, cx)) {
+            self.focus_editor(window, cx);
+        }
     }
 
     /// ctrl-1, like VSCode: back to the editor that last had focus.
@@ -733,6 +891,10 @@ impl Workspace {
             c("Envoyer le panneau à droite", Box::new(MovePanelRight)),
             c("Envoyer le panneau en bas", Box::new(MovePanelDown)),
             c("Envoyer le panneau au centre", Box::new(MovePanelCenter)),
+            c("Aller à la zone de code 1", Box::new(FocusGroup1)),
+            c("Aller à la zone de code 2", Box::new(FocusGroup2)),
+            c("Aller à la zone de code 3", Box::new(FocusGroup3)),
+            c("Aller à la zone de code 4", Box::new(FocusGroup4)),
         ]);
         commands
     }
@@ -746,6 +908,8 @@ impl Workspace {
         let c = |label, action: Box<dyn Action>| PaletteCommand { label, action };
         vec![
             c("Chercher un fichier", Box::new(OpenFileFinder)),
+            c("Ouvrir un fichier à côté (split)", Box::new(OpenBeside)),
+            c("Ouvrir un fichier en dessous (split)", Box::new(OpenBelow)),
             c("Aller à la ligne", Box::new(GoToLine)),
             c("Enregistrer", Box::new(Save)),
             c("Fermer l'onglet", Box::new(CloseTab)),
@@ -782,6 +946,7 @@ impl Workspace {
         });
         palette.update(cx, |p, cx| p.focus(window, cx));
         self.palette = Some((palette, return_focus, events));
+        self.palette_split = None;
         cx.notify();
     }
 
@@ -794,8 +959,9 @@ impl Workspace {
 
     fn on_palette_event(&mut self, event: &PaletteEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.close_palette(window, cx);
+        let split = self.palette_split.take();
         match event {
-            PaletteEvent::OpenFile(path) => self.open_file(path.clone(), window, cx),
+            PaletteEvent::OpenFile(path) => self.open_file_in(path.clone(), false, split, window, cx),
             PaletteEvent::GoToLine(line) => {
                 if let Some(editor) = self.active_editor.clone().filter(|e| self.is_in_dock(e, cx)) {
                     editor.update(cx, |e, cx| e.go_to_line(*line, window, cx));
@@ -894,6 +1060,16 @@ impl Render for Workspace {
                 this.toggle_explorer(window, cx)
             }))
             .on_action(cx.listener(|this, _: &FocusEditor, window, cx| this.focus_editor(window, cx)))
+            .on_action(cx.listener(|this, _: &FocusGroup1, window, cx| this.focus_group(0, window, cx)))
+            .on_action(cx.listener(|this, _: &FocusGroup2, window, cx| this.focus_group(1, window, cx)))
+            .on_action(cx.listener(|this, _: &FocusGroup3, window, cx| this.focus_group(2, window, cx)))
+            .on_action(cx.listener(|this, _: &FocusGroup4, window, cx| this.focus_group(3, window, cx)))
+            .on_action(cx.listener(|this, _: &OpenBeside, window, cx| {
+                this.open_split_palette(Placement::Right, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenBelow, window, cx| {
+                this.open_split_palette(Placement::Bottom, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| this.close_tab(window, cx)))
             .on_action(cx.listener(|this, _: &TerminalToFileFolder, window, cx| {
                 this.terminal_to_file_folder(window, cx)
@@ -1006,7 +1182,9 @@ mod tests {
     // No glob import here: with test-support, `gpui_kit::*` also exports
     // GPUI's `test` macro, which would shadow Rust's own #[test].
     use gpui_kit::{
-        Entity, Focusable as _, Modifiers, TestAppContext, VisualTestContext, component::dock::DockPlacement, px,
+        Entity, Focusable as _, Modifiers, TestAppContext, VisualTestContext,
+        component::dock::{DockPlacement, PaneRef, PanelId},
+        px,
     };
 
     use super::{Workspace, init};
@@ -1665,6 +1843,124 @@ mod tests {
         cx.run_until_parked();
         assert!(cx.debug_bounds("compact-tab-0").is_none(), "the clicked file is now the full tab");
         assert!(cx.debug_bounds("compact-tab-1").is_some(), "the other one became a sliver");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The file names of each code area, left to right then top to bottom.
+    fn areas(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<Vec<String>> {
+        cx.update(|_, cx| {
+            let w = workspace.read(cx);
+            w.center_groups(cx)
+                .into_iter()
+                .map(|(_, panels)| {
+                    panels
+                        .iter()
+                        .filter_map(|id| w.editors.iter().find(|e| PanelId::from(e.entity_id()) == *id))
+                        .map(|e| e.read(cx).path().and_then(|p| p.file_name()).unwrap().to_string_lossy().into_owned())
+                        .collect()
+                })
+                .collect()
+        })
+    }
+
+    /// The file of the focused editor.
+    fn focused_file(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+        cx.update(|window, cx| {
+            let w = workspace.read(cx);
+            let e = w.editors.iter().find(|e| e.focus_handle(cx).contains_focused(window, cx))?;
+            e.read(cx).path().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned())
+        })
+    }
+
+    #[gpui_kit::test]
+    fn split_opens_a_file_beside_and_ctrl_digits_move_between_areas(cx: &mut TestAppContext) {
+        let dir = project("split");
+        std::fs::write(dir.join("src/util.c"), "int util;\n").unwrap();
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("src/main.c"), window, cx)));
+        cx.run_until_parked();
+
+        // ctrl-\: pick a file, it opens in a new area on the right.
+        cx.simulate_keystrokes("ctrl-\\");
+        assert!(palette_open(&workspace, cx));
+        cx.simulate_input("Makefile");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(areas(&workspace, cx), [vec!["main.c"], vec!["Makefile"]]);
+        assert_eq!(focused_file(&workspace, cx).as_deref(), Some("Makefile"));
+
+        cx.simulate_keystrokes("ctrl-1");
+        assert_eq!(focused_file(&workspace, cx).as_deref(), Some("main.c"));
+        cx.simulate_keystrokes("ctrl-2");
+        assert_eq!(focused_file(&workspace, cx).as_deref(), Some("Makefile"));
+
+        // A file opened normally goes into the current area.
+        cx.simulate_keystrokes("ctrl-p");
+        cx.simulate_input("util");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(areas(&workspace, cx), [vec!["main.c"], vec!["Makefile", "util.c"]]);
+
+        // ctrl-tab stays within the area.
+        cx.simulate_keystrokes("ctrl-tab");
+        cx.run_until_parked();
+        assert_eq!(focused_file(&workspace, cx).as_deref(), Some("Makefile"));
+        cx.simulate_keystrokes("ctrl-tab");
+        cx.run_until_parked();
+        assert_eq!(focused_file(&workspace, cx).as_deref(), Some("util.c"));
+
+        // ctrl-3, one past the last area: the finder, to make it.
+        cx.simulate_keystrokes("ctrl-3");
+        assert!(palette_open(&workspace, cx));
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(!palette_open(&workspace, cx));
+
+        // Closing an area's last file closes the area.
+        cx.simulate_keystrokes("ctrl-1 ctrl-w");
+        cx.run_until_parked();
+        assert_eq!(areas(&workspace, cx), [vec!["Makefile", "util.c"]]);
+        assert!(focused_file(&workspace, cx).is_some(), "the focus stays in the code");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn ctrl_shift_backslash_opens_below_and_an_open_file_moves_there(cx: &mut TestAppContext) {
+        let dir = project("split-below");
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| {
+                w.open_file(dir.join("src/main.c"), window, cx);
+                w.open_file(dir.join("Makefile"), window, cx);
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(areas(&workspace, cx), [vec!["main.c", "Makefile"]]);
+
+        // main.c is already open: it moves into the new area below.
+        cx.simulate_keystrokes("ctrl-shift-\\");
+        cx.simulate_input("main");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(areas(&workspace, cx), [vec!["Makefile"], vec!["main.c"]]);
+        let vertical = cx.update(|_, cx| {
+            let dock = workspace.read(cx).dock.read(cx);
+            let mut axes = Vec::new();
+            dock.layout(DockPlacement::Center).unwrap().root().walk(&mut |node| {
+                if let PaneRef::Split { axis, children, .. } = node.kind() {
+                    axes.push((axis, children.len()));
+                }
+            });
+            axes.iter().any(|(axis, n)| *axis == gpui_kit::Axis::Vertical && *n == 2)
+        });
+        assert!(vertical, "one above the other");
+
+        // A file alone in its area is not split from itself.
+        cx.simulate_keystrokes("ctrl-shift-\\");
+        cx.simulate_input("main");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(areas(&workspace, cx), [vec!["Makefile"], vec!["main.c"]]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

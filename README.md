@@ -14,14 +14,17 @@ feather mon-projet/    # un dossier, un fichier, ou rien pour le dossier courant
 |---|---|
 | ``ctrl-` `` | aller dans le terminal (il s'ouvre s'il était masqué) ; s'il a déjà le focus, le masquer et revenir au code |
 | `alt-t` | amener le terminal dans le dossier du fichier ouvert (seulement si le shell attend une commande : pendant vim, make ou un programme, rien n'est tapé et la barre d'état le dit) |
-| `ctrl-1` | revenir au code |
+| `ctrl-1` | revenir au code (avec plusieurs zones de code : la zone 1) |
+| `ctrl-\` | split : choisir un fichier, il s'ouvre dans une nouvelle zone à droite de la zone actuelle (déjà ouvert, il y est déplacé) |
+| `ctrl-shift-\` | pareil, mais en dessous |
+| `ctrl-2` `ctrl-3` `ctrl-4` | aller dans la zone de code 2, 3, 4 (de gauche à droite, puis de haut en bas) ; la zone qui suit la dernière n'existe pas encore : la recherche de fichier s'ouvre pour la créer à droite |
 | `ctrl-shift-e` | aller dans la liste des fichiers ; rappuyer revient au code |
 | `ctrl-b` | afficher ou masquer la liste des fichiers |
 | `ctrl-shift-←` `→` `↓` | envoyer le panneau actif (terminal ou fichiers) à gauche, à droite, en bas |
 | `ctrl-shift-↑` | envoyer le panneau actif au centre, en onglet à côté de l'éditeur |
 | `ctrl-shift-v` | coller dans le terminal |
 | `tab` | dans le terminal, la complétion du shell ; dans la palette (`ctrl-p`, `ctrl-shift-p`), résultat suivant (`shift-tab` : précédent) |
-| `ctrl-tab` / `ctrl-shift-tab` | fichier ouvert suivant / précédent (aussi `ctrl-pagedown` / `ctrl-pageup`) |
+| `ctrl-tab` / `ctrl-shift-tab` | fichier ouvert suivant / précédent dans la zone de code actuelle (aussi `ctrl-pagedown` / `ctrl-pageup`) |
 | `ctrl-w` | fermer l'onglet du fichier (enregistré avant fermeture ; dans le terminal, `ctrl-w` reste au shell) |
 | `ctrl-s` | enregistrer (de toute façon, un fichier modifié s'enregistre tout seul une seconde après la dernière frappe) |
 | `ctrl-q` | quitter |
@@ -42,6 +45,8 @@ Dans l'éditeur, les raccourcis d'édition de VSCode :
 La fenêtre a une seule barre fine en haut (nom du projet et boutons de fenêtre, à la place de la barre du système) et une barre d'état en bas : branche git, langage du fichier, ligne et colonne du curseur.
 
 Dans l'explorateur : un clic sur un dossier le déplie, un clic sur un fichier l'ouvre dans un onglet. Au clavier, `↑` `↓` pour se déplacer, `→` pour déplier, `←` pour replier ou remonter, `Entrée` pour ouvrir. Un `●` dans l'onglet signale un fichier pas encore enregistré.
+
+**Split.** Chaque zone de code a ses onglets ; un fichier ouvert (`ctrl-p`, l'explorateur) va dans la zone où tu travailles. Fermer le dernier fichier d'une zone la ferme. Le trait entre deux zones se tire à la souris, et un onglet se glisse vers une autre zone ou vers le bord d'une zone pour en créer une. Un même fichier n'est affiché que dans une zone à la fois.
 
 Clique dans le terminal ou la liste de fichiers pour lui donner le focus, puis utilise `ctrl-shift` et une flèche. Dans l'éditeur, `ctrl-shift-flèche` garde son rôle habituel : sélectionner mot par mot. Le glisser à la souris marche quand deux panneaux partagent la même zone : gpui-kit refuse de vider une zone en glissant son dernier panneau.
 
