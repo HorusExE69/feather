@@ -206,6 +206,9 @@ fn open_window_on(path: Option<PathBuf>, bench: bool, with_session: bool, cx: &m
     options.app_id = Some("feather".into());
     // Without this, the desktop keeps drawing its own title bar above ours.
     options.window_decorations = Some(WindowDecorations::Client);
+    // The green feather (tools/gen-icon.py), raw 64x64 RGBA.
+    options.icon = image::RgbaImage::from_raw(64, 64, include_bytes!("../assets/icon/feather-64.rgba").to_vec())
+        .map(std::sync::Arc::new);
     // [ui] opacity: a see-through window has to be made so (on X11, it
     // cannot become one later).
     if cx.global::<config::Settings>().ui.opacity.is_some_and(|o| o < 1.) {

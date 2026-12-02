@@ -29,7 +29,17 @@ the first match after the replacement (`src/input/editor/search.rs`,
 the query (test → nouveau_test) the next replace hit the replacement itself
 (nouveau_nouveau_test) instead of the next `test`.
 
-**The diff:** `vendor/gpui-base.patch` (all three changes).
+**Fourth change (2 December 2026):** a mouse wheel's step scrolls the code
+editor smoothly: the view glides to its target in 6 steps of 16 ms, easing
+out, and steps that come fast add up to one target
+(`src/input/base/state.rs`, `on_scroll_wheel`, field `smooth_scroll`). Off
+when the app asks for reduced motion (`cx.reduce_motion()`, Feather's
+`[ui] animations = false`); a touchpad's precise scroll is unchanged.
+
+**Why:** gpui-kit jumps three lines per step, which reads as jerky next to
+other editors.
+
+**The diff:** `vendor/gpui-base.patch` (all four changes).
 
 **When updating gpui-kit:** copy the matching `gpui-base` from the cargo
 registry (`$CARGO_HOME/registry/src/*/gpui-base-<version>`) over

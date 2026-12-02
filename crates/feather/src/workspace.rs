@@ -3463,6 +3463,77 @@ while True:
     }
 
     #[gpui_kit::test]
+    fn animations_off_asks_for_reduced_motion(cx: &mut TestAppContext) {
+        let (_workspace, cx) = open(cx);
+        assert!(!cx.update(|_, cx| cx.reduce_motion()), "on by default");
+        cx.update(|_, cx| crate::config::set_setting(&["ui", "animations"], toml_edit::value(false), cx)).unwrap();
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| cx.reduce_motion()), "smooth scrolling and transitions off");
+        cx.update(|_, cx| crate::config::set_setting(&["ui", "animations"], toml_edit::value(true), cx)).unwrap();
+        cx.run_until_parked();
+        assert!(!cx.update(|_, cx| cx.reduce_motion()));
+    }
+
+    #[gpui_kit::test]
+    fn a_wheel_step_glides_instead_of_jumping(cx: &mut TestAppContext) {
+        let dir = project("glide");
+        let long: String = (0..400).map(|i| format!("int line_{i};\n")).collect();
+        std::fs::write(dir.join("long.c"), long).unwrap();
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("long.c"), window, cx)));
+        cx.run_until_parked();
+        let state = cx.update(|_, cx| workspace.read(cx).editor_of_path(&dir.join("long.c"), cx).unwrap().read(cx).state.clone());
+        let y = |cx: &mut VisualTestContext| cx.update(|_, cx| state.read(cx).scroll_y_f64());
+        let size = cx.update(|window, _| window.viewport_size());
+        let wheel = |cx: &mut VisualTestContext| {
+            cx.simulate_event(gpui_kit::ScrollWheelEvent {
+                position: gpui_kit::point(size.width * 0.6, size.height * 0.3),
+                delta: gpui_kit::ScrollDelta::Lines(gpui_kit::point(0., -3.)),
+                ..Default::default()
+            })
+        };
+        assert_eq!(y(cx), 0.);
+        wheel(cx);
+        cx.executor().advance_clock(std::time::Duration::from_millis(17));
+        cx.run_until_parked();
+        let midway = y(cx);
+        cx.executor().advance_clock(std::time::Duration::from_millis(200));
+        cx.run_until_parked();
+        let end = y(cx);
+        assert!(end.abs() > 0., "it scrolled");
+        assert!(midway.abs() > 0. && midway.abs() < end.abs(), "on its way first: {midway} then {end}");
+        // A second step while gliding adds up: twice as far.
+        wheel(cx);
+        cx.executor().advance_clock(std::time::Duration::from_millis(17));
+        wheel(cx);
+        cx.executor().advance_clock(std::time::Duration::from_millis(200));
+        cx.run_until_parked();
+        assert!((y(cx) - 3. * end).abs() < 1., "{} after three steps of {end}", y(cx));
+        // Animations off: straight there.
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        wheel(cx);
+        cx.run_until_parked();
+        assert!((y(cx) - 4. * end).abs() < 1.);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn dropping_a_file_on_another_puts_it_before(cx: &mut TestAppContext) {
+        let dir = project("order");
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        let explorer = cx.update(|_, cx| workspace.read(cx).explorer.clone());
+        let listed = |cx: &mut VisualTestContext| cx.update(|_, cx| explorer.read(cx).listed());
+        assert_eq!(listed(cx), ["src", "Makefile"], "folders first, as usual");
+        let root = dir.canonicalize().unwrap();
+        cx.update(|_, cx| explorer.update(cx, |x, cx| x.drop_before(&root.join("Makefile"), &root.join("src"), cx)));
+        assert_eq!(listed(cx), ["Makefile", "src"]);
+        // Into another folder: nothing moves (no file is moved on disk).
+        cx.update(|_, cx| explorer.update(cx, |x, cx| x.drop_before(&root.join("src/main.c"), &root.join("Makefile"), cx)));
+        assert_eq!(listed(cx), ["Makefile", "src"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
     fn the_tab_mode_applies_from_startup(cx: &mut TestAppContext) {
         // Settings loaded before the window exists, as at a real startup.
         cx.update(|cx| {

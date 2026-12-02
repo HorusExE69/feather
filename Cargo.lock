@@ -1767,6 +1767,7 @@ dependencies = [
  "dirs 6.0.0",
  "futures",
  "gpui-kit",
+ "image",
  "libc",
  "lsp-types",
  "mlua",

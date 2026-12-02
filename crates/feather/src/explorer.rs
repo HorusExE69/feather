@@ -6,7 +6,7 @@
 //! enter opens.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     ops::Range,
     path::{Path, PathBuf},
 };
@@ -51,6 +51,8 @@ pub struct ExplorerPanel {
     /// it), or several (feather --add): each one at the top, folders open.
     roots: Vec<PathBuf>,
     expanded: HashSet<PathBuf>,
+    /// The order chosen by dragging rows.
+    order: Order,
     rows: Vec<Row>,
     selected: usize,
     active_file: Option<PathBuf>,
@@ -90,7 +92,94 @@ const INDENT: f32 = 12.;
 
 /// Entries of a folder: folders first, then files, case-insensitive,
 /// hidden files left out.
+/// The order chosen by dragging, per folder: names first in this order,
+/// the others after them in the usual order. Kept in the state folder
+/// (`order.json`), never in the project.
+#[derive(Default)]
+pub struct Order {
+    folders: HashMap<PathBuf, Vec<String>>,
+    file: Option<PathBuf>,
+}
+
+impl Order {
+    /// The saved order; in tests (no state folder), an empty one in memory.
+    fn load() -> Self {
+        if cfg!(test) {
+            return Self::default();
+        }
+        let file = crate::session::state_dir().map(|d| d.join("order.json"));
+        let folders = file
+            .as_ref()
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        Self { folders, file }
+    }
+
+    fn of(&self, dir: &Path) -> Option<&[String]> {
+        self.folders.get(dir).map(Vec::as_slice)
+    }
+
+    fn set(&mut self, dir: PathBuf, names: Vec<String>) {
+        self.folders.insert(dir, names);
+        if let Some(file) = &self.file {
+            if let Some(parent) = file.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if let Ok(text) = serde_json::to_string_pretty(&self.folders) {
+                let _ = std::fs::write(file, text);
+            }
+        }
+    }
+}
+
+/// `names` with `moved` put just before `before`.
+fn move_before(names: &[String], moved: &str, before: &str) -> Vec<String> {
+    let mut list: Vec<String> = names.iter().filter(|n| *n != moved).cloned().collect();
+    let at = list.iter().position(|n| n == before).unwrap_or(list.len());
+    list.insert(at, moved.to_string());
+    list
+}
+
+/// A row being dragged to another place in the list.
+#[derive(Clone)]
+pub struct DraggedEntry {
+    path: PathBuf,
+    name: SharedString,
+}
+
+impl Render for DraggedEntry {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .text_color(theme.popover_foreground)
+            .text_sm()
+            .child(self.name.clone())
+    }
+}
+
+#[cfg(test)]
 fn read_folder(dir: &Path) -> Vec<(PathBuf, bool)> {
+    read_folder_in(dir, None)
+}
+
+impl ExplorerPanel {
+    /// The names listed, in order (for tests).
+    #[cfg(test)]
+    pub(crate) fn listed(&self) -> Vec<String> {
+        self.rows.iter().map(|r| r.name.to_string()).collect()
+    }
+}
+
+/// A folder's entries: those of `order` first in that order, then the
+/// others, folders first, by name.
+fn read_folder_in(dir: &Path, order: Option<&[String]>) -> Vec<(PathBuf, bool)> {
     let mut entries: Vec<(PathBuf, bool)> = std::fs::read_dir(dir)
         .map(|rd| {
             rd.flatten()
@@ -106,6 +195,13 @@ fn read_folder(dir: &Path) -> Vec<(PathBuf, bool)> {
         let name = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
         (!is_dir, name)
     });
+    if let Some(order) = order {
+        // Stable: the chosen ones first in their order, the rest as sorted.
+        entries.sort_by_key(|(path, _)| {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            order.iter().position(|n| *n == name).unwrap_or(usize::MAX)
+        });
+    }
     entries
 }
 
@@ -116,6 +212,7 @@ impl ExplorerPanel {
                 focus_handle: cx.focus_handle(),
                 roots: vec![root],
                 expanded: HashSet::new(),
+                order: Order::load(),
                 rows: Vec::new(),
                 selected: 0,
                 active_file: None,
@@ -152,7 +249,8 @@ impl ExplorerPanel {
     }
 
     fn push_children(&mut self, dir: &Path, depth: usize) {
-        for (path, is_dir) in read_folder(dir) {
+        let entries = read_folder_in(dir, self.order.of(dir));
+        for (path, is_dir) in entries {
             let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             let expanded = is_dir && self.expanded.contains(&path);
             self.rows.push(Row { path: path.clone(), name: name.into(), depth, is_dir });
@@ -160,6 +258,25 @@ impl ExplorerPanel {
                 self.push_children(&path, depth + 1);
             }
         }
+    }
+
+    /// Drag and drop: `moved` goes just before `before`, in their folder
+    /// (only within one folder: nothing moves on disk).
+    pub fn drop_before(&mut self, moved: &Path, before: &Path, cx: &mut Context<Self>) {
+        let (Some(dir), Some(name), Some(target)) = (moved.parent(), moved.file_name(), before.file_name()) else {
+            return;
+        };
+        if before.parent() != Some(dir) || moved == before {
+            return;
+        }
+        let names: Vec<String> = read_folder_in(dir, self.order.of(dir))
+            .into_iter()
+            .filter_map(|(p, _)| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .collect();
+        let list = move_before(&names, &name.to_string_lossy(), &target.to_string_lossy());
+        self.order.set(dir.to_path_buf(), list);
+        self.rebuild();
+        cx.notify();
     }
 
     /// What it lists.
@@ -271,7 +388,9 @@ impl ExplorerPanel {
         let is_selected = ix == self.selected;
         let is_active = self.active_file.as_ref() == Some(&row.path);
         let expanded = row.is_dir && self.expanded.contains(&row.path);
-        let (muted, hover, active_bg) = (theme.muted_foreground, theme.list_hover, theme.list_active);
+        let (muted, hover, active_bg, drop_line) =
+            (theme.muted_foreground, theme.list_hover, theme.list_active, theme.primary);
+        let target = row.path.clone();
         let (glyph, color) = file_icon(&row.name, row.is_dir, expanded);
         let color = color.map(|c| Hsla::from(rgb(c))).unwrap_or(muted);
         // Folders get a chevron; files keep its place so names line up.
@@ -306,6 +425,14 @@ impl ExplorerPanel {
             .child(chevron)
             .child(icon)
             .child(row.name.clone())
+            // Drag a row onto another of its folder: it goes just before.
+            .on_drag(DraggedEntry { path: row.path.clone(), name: row.name.clone() }, |drag, _, _, cx| {
+                cx.new(|_| drag.clone())
+            })
+            .drag_over::<DraggedEntry>(move |style, _, _, _| style.border_t_2().border_color(drop_line))
+            .on_drop(cx.listener(move |this, dragged: &DraggedEntry, _, cx| {
+                this.drop_before(&dragged.path, &target, cx)
+            }))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.focus_handle.focus(window, cx);
                 // A double click opens a file for good, a single one previews it.
@@ -392,7 +519,27 @@ impl Render for ExplorerPanel {
 mod tests {
     use std::fs;
 
-    use super::read_folder;
+    use super::{move_before, read_folder, read_folder_in};
+
+    #[test]
+    fn a_chosen_order_comes_first_then_the_usual_one() {
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(move_before(&names(&["a", "b", "c", "d"]), "d", "b"), names(&["a", "d", "b", "c"]));
+        assert_eq!(move_before(&names(&["a", "b", "c"]), "a", "c"), names(&["b", "a", "c"]));
+
+        let dir = std::env::temp_dir().join(format!("feather-test-order-{}", std::process::id()));
+        fs::create_dir_all(dir.join("src")).unwrap();
+        for f in ["Makefile", "a.c", "z.c", "new.c"] {
+            fs::write(dir.join(f), "").unwrap();
+        }
+        let order = names(&["z.c", "Makefile", "src", "a.c"]);
+        let listed: Vec<String> = read_folder_in(&dir, Some(&order))
+            .into_iter()
+            .map(|(p, _)| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(listed, ["z.c", "Makefile", "src", "a.c", "new.c"], "a file never moved comes after");
+    }
 
     #[test]
     fn icons_follow_the_file_type() {

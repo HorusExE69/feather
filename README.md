@@ -47,11 +47,13 @@ Dans l'éditeur, les raccourcis d'édition de VSCode :
 
 La fenêtre a une seule barre fine en haut (nom du projet et boutons de fenêtre, à la place de la barre du système) et une barre d'état en bas : branche git, langage du fichier, ligne et colonne du curseur.
 
-Dans l'explorateur : un clic sur un dossier le déplie, un clic sur un fichier l'ouvre dans un onglet. Au clavier, `↑` `↓` pour se déplacer, `→` pour déplier, `←` pour replier ou remonter, `Entrée` pour ouvrir. Un `●` dans l'onglet signale un fichier pas encore enregistré.
+Dans l'explorateur : un clic sur un dossier le déplie, un clic sur un fichier l'ouvre dans un onglet. Au clavier, `↑` `↓` pour se déplacer, `→` pour déplier, `←` pour replier ou remonter, `Entrée` pour ouvrir. Un `●` dans l'onglet signale un fichier pas encore enregistré. Pour ranger un dossier à ta façon, glisse un fichier ou un sous-dossier sur un autre du même dossier : il passe juste avant. L'ordre est retenu par dossier (dans le dossier d'état, `order.json`) ; les nouveaux fichiers viennent après, dans l'ordre habituel. Les fichiers ne bougent pas sur le disque.
 
 **Marques git.** Dans la marge, un trait vert pour les lignes ajoutées depuis le dernier commit, bleu pour les lignes modifiées, rouge là où des lignes ont été supprimées. Mis à jour à l'ouverture, à chaque enregistrement (la sauvegarde automatique le rend presque immédiat) et après un commit ou un `git add`.
 
 **Transparence.** `[ui] opacity` (Réglages → Apparence) : de 0.2 à 1 (opaque, par défaut). En dessous de 1, on voit à travers la fenêtre ; les menus et la palette restent opaques. La valeur s'applique à l'ouverture d'une fenêtre (une fenêtre opaque ne peut pas devenir transparente ensuite sous Linux) ; à l'écran, 0.6 donne à peu près 0.7.
+
+**Animations.** À la molette, le code défile en glissant (environ 100 ms, avec un ralenti à l'arrivée) au lieu de sauter de trois lignes ; les crans rapprochés s'additionnent. Le pavé tactile ne change pas. `[ui] animations = false` (Réglages → Apparence) coupe tout, y compris les transitions des menus de gpui-kit.
 
 **Split.** Chaque zone de code a ses onglets ; un fichier ouvert (`ctrl-p`, l'explorateur) va dans la zone où tu travailles. Fermer le dernier fichier d'une zone la ferme. Le trait entre deux zones se tire à la souris, et un onglet se glisse vers une autre zone ou vers le bord d'une zone pour en créer une. Un même fichier n'est affiché que dans une zone à la fois.
 

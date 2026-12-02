@@ -89,6 +89,14 @@ pub struct UiSettings {
     pub zoom: i32,
     /// Opacity of the window's surfaces, 0.2 to 1 (opaque when absent).
     pub opacity: Option<f32>,
+    /// Smooth wheel scrolling and gpui-kit's transitions (on when absent).
+    pub animations: Option<bool>,
+}
+
+impl UiSettings {
+    pub fn animations(&self) -> bool {
+        self.animations.unwrap_or(true)
+    }
 }
 
 /// How open files are shown.
@@ -413,6 +421,9 @@ zoom = 0
 # Transparence de la fenêtre : de 0.2 (très transparente) à 1 (opaque). Les
 # menus et la palette restent opaques.
 # opacity = 0.9
+# Animations (défilement fluide à la molette, transitions des menus) : false
+# pour tout couper.
+# animations = false
 
 [tabs]
 # Onglets : "normal" (un onglet par fichier), "preview" (comme VSCode : un
@@ -815,6 +826,7 @@ pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
             Some(format!("settings.toml : thème inconnu « {} » (sombre à la place)", settings.theme));
     }
     Theme::change(mode, None, cx);
+    cx.set_reduce_motion(!settings.ui.animations());
     let ui_size = settings.ui.font_size.unwrap_or(ui_default_font_size(cx)).max(8.);
     let theme = Theme::global_mut(cx);
     theme.mono_font_family = settings.editor.font_family.clone().into();

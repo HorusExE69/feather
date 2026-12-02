@@ -118,11 +118,16 @@ fn appearance_page(cx: &App) -> SettingPage {
         |cx| settings(cx).ui.opacity.unwrap_or(1.) as f64,
         |value, cx| set(&["ui", "opacity"], toml_edit::value((value * 100.).round() / 100.), cx),
     );
+    let animations = SettingField::switch(
+        |cx| settings(cx).ui.animations(),
+        |on, cx| set(&["ui", "animations"], toml_edit::value(on), cx),
+    );
     SettingPage::new("Apparence").group(
         SettingGroup::new()
             .item(SettingItem::new("Thème", theme).description("Sombre, clair, comme le système, ou un thème (Verdant, ou les tiens dans themes/)."))
             .item(SettingItem::new("Taille du texte de l'interface", ui_size).description("Onglets, explorateur, palette."))
             .item(SettingItem::new("Opacité de la fenêtre", opacity).description("1 : opaque. En dessous, on voit à travers ; les menus et la palette restent opaques."))
+            .item(SettingItem::new("Animations", animations).description("Défilement fluide à la molette et transitions des menus."))
             .item(SettingItem::new("Zoom du code", zoom).description("Agrandit le texte de l'éditeur de 1 px par cran (ctrl-= / ctrl-- / ctrl-0).")),
     )
 }

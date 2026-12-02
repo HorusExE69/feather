@@ -51,3 +51,66 @@
          true
      }
  
+--- a/src/input/base/state.rs
++++ b/src/input/base/state.rs
+@@ -583,6 +583,9 @@
+ 
+     /// Diagnostic currently requested by pointer hover; applications render it.
+     pub(super) diagnostic_popover: Option<Rc<crate::input::DiagnosticEntry>>,
++    /// Feather: a mouse wheel's smooth scroll, its target and the task
++    /// gliding there.
++    pub(super) smooth_scroll: Option<(f64, gpui::Task<()>)>,
+ 
+     context_menu_handler: Option<
+         Rc<dyn Fn(NativeMenu, InputContextMenuCapabilities, Point<Pixels>, &mut Window, &mut App)>,
+@@ -1073,6 +1076,7 @@
+             accessibility: None,
+             scrollbar_renderer: None,
+             diagnostic_popover: None,
++            smooth_scroll: None,
+             context_menu_handler: None,
+             pending_context_menu: None,
+             context_menu_offset: None,
+@@ -3100,11 +3104,37 @@
+                 );
+                 cx.notify();
+             }
+-            self.update_scroll_offset_parts(
+-                old_offset.x + delta.x,
+-                old_y_f64 + f64::from(f32::from(delta.y)),
+-                cx,
+-            );
++            // Feather: a mouse wheel's steps glide (about 100 ms, easing
++            // out) instead of jumping; a touchpad already sends smooth
++            // pixels. Steps that come fast add up to one target.
++            if !precise && !cx.reduce_motion() && delta.y != px(0.) && delta.x == px(0.) {
++                let from = old_y_f64;
++                let base = self.smooth_scroll.as_ref().map_or(from, |(target, _)| *target);
++                let target = base + f64::from(f32::from(delta.y));
++                let x = old_offset.x;
++                let task = cx.spawn(async move |this, cx| {
++                    const STEPS: u32 = 6;
++                    for step in 1..=STEPS {
++                        cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
++                        let t = f64::from(step) / f64::from(STEPS);
++                        let eased = 1. - (1. - t).powi(3);
++                        let alive = this.update(cx, |this, cx| {
++                            this.update_scroll_offset_parts(x, from + (target - from) * eased, cx);
++                        });
++                        if alive.is_err() {
++                            return;
++                        }
++                    }
++                    this.update(cx, |this, _| this.smooth_scroll = None).ok();
++                });
++                self.smooth_scroll = Some((target, task));
++            } else {
++                self.update_scroll_offset_parts(
++                    old_offset.x + delta.x,
++                    old_y_f64 + f64::from(f32::from(delta.y)),
++                    cx,
++                );
++            }
+         }
+ 
+         // Text that has room to scroll keeps a scroll over it even where the
