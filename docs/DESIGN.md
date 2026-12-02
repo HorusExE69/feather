@@ -70,6 +70,8 @@ Chaque serveur installable est décrit par une recette `github`, `npm` ou `pip`.
 
 **Onglet Extensions et typage Python (faits le 2 décembre 2026) :** les extensions ont leur onglet (`src/extensions_page.rs`, `mod-shift-x`, comme VSCode), sorti des réglages à la demande de l'utilisateur. Extension `pytypes` : autotyping (choisi parce qu'il ajoute des annotations sans exécuter le code ni se tromper sur les cas sûrs), installé comme un serveur (recette pip, `feather --install autotyping`, 3 Mo téléchargés, 30 Mo installés) ; `feather.find(nom)` donne son chemin à l'extension. Elle travaille sur une copie du texte de l'éditeur et abandonne le résultat si on a tapé entre-temps. `--safe` d'autotyping 24.9 ne couvre que `-> None` : la commande passe les options sûres une à une (retours `None` et simples, paramètres `bool`/`int`/`float`/`str`/`bytes`, méthodes magiques). Le passage à chaque enregistrement est coupé par défaut (avec la sauvegarde automatique, autotyping tournerait à chaque pause) et s'active par une commande, jusqu'à la fermeture (l'API n'a pas encore de réglages par extension).
 
+**Fin de l'étape 4 (2 décembre 2026) :** l'onglet Extensions montre des cartes cliquables (boutons alignés : colonne de texte qui se rétrécit, bouton de largeur fixe) ; un clic ouvre la page de l'extension avec son guide (`feather.extension { guide = … }`, paragraphes et puces), ses commandes, son origine. `feather --check` vérifie une extension (fichier ou dossier) ou un thème sans lancer l'éditeur ; `feather --dump-api` écrit les définitions LuaCATS de l'API pour lua-language-server. Le SKILL `feather` est dans `.claude/skills/feather/` (SKILL.md, `references/` api, thèmes, actions, `examples/` vérifiés par un test qui les charge dans le moteur). **L'étape 4 est terminée.**
+
 ## Interface
 
 - **Une seule barre fine en haut**, sans barre de titre système : nom du projet, onglets, boutons de fenêtre.
@@ -174,7 +176,7 @@ Il n'y a pas de date. Chaque étape se termine par quelque chose de testable et 
 | 1 | Prototype, avec feu vert ou arrêt : fenêtre, éditeur, terminal, panneaux déplaçables | objectifs de performance mesurés |
 | 2 | Le cœur : explorateur, onglets, `mod-p`, palette, config rechargée à chaud, thèmes, **modes d'onglets**, **presets**, reprise de session, `feather .` (**terminée le 1er décembre 2026**, avec le split en plus) | utilisable sans autocomplétion |
 | 3 | LSP : installation automatique, autocomplétion, erreurs, survol, définition, **flèches d'erreurs hors écran** (**terminée le 2 décembre 2026**) | on remplace VSCode |
-| 4 | Extensions Lua : API, rechargement à chaud, extensions 42, **extension Python qui ajoute les types**, `--check`, `--dump-api` | écrire ses propres extensions |
+| 4 | Extensions Lua : API, rechargement à chaud, extensions 42, **extension Python qui ajoute les types**, `--check`, `--dump-api` (**terminée le 2 décembre 2026**) | écrire ses propres extensions |
 | 5 | Finitions : animations (dont le déplacement des panneaux), transparence, Verdant, git, recherche, mode zen, **ordre libre dans l'explorateur**, icône | — |
 | 6 | Distribution : versions automatiques, `install.sh`, installeur Windows, synchronisation, README et SKILL | installation en une commande |
 

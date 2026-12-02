@@ -1,0 +1,17 @@
+# Un thème minimal : ce qui n'est pas donné vient du thème sombre.
+name = "Todo nuit"
+mode = "dark"
+
+[colors]
+background = "#10141c"
+"accent.background" = "#2c3a52"
+"selection.background" = "#7aa2f755"
+
+[highlight]
+"editor.background" = "#10141c"
+"editor.active_line.background" = "#161c27"
+
+[highlight.syntax]
+comment = { color = "#7a8aa6", font_style = "italic" }
+keyword = { color = "#7aa2f7" }
+string = { color = "#9ece6a" }

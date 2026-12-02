@@ -16,6 +16,10 @@ pub struct Args {
     pub add: bool,
     /// `--install NAME`: installs a language server or tool, then exits.
     pub install: Option<String>,
+    /// `--check PATH`: checks an extension or a theme, then exits.
+    pub check: Option<PathBuf>,
+    /// `--dump-api`: prints the Lua API's definitions, then exits.
+    pub dump_api: bool,
 }
 
 /// What to do: open a window, or print something and exit with a code.
@@ -31,7 +35,13 @@ pub fn parse(args: impl IntoIterator<Item = String>, presets: &[String]) -> Cli 
     let mut parsed = Args::default();
     let mut only_paths = false;
     let mut wants_install = false;
+    let mut wants_check = false;
     for arg in args {
+        if wants_check {
+            parsed.check = Some(PathBuf::from(arg));
+            wants_check = false;
+            continue;
+        }
         if wants_install && !arg.starts_with('-') {
             parsed.install = Some(arg);
             wants_install = false;
@@ -52,6 +62,8 @@ pub fn parse(args: impl IntoIterator<Item = String>, presets: &[String]) -> Cli 
             "--new-window" | "-n" => parsed.new_window = true,
             "--add" | "-a" => parsed.add = true,
             "--install" => wants_install = true,
+            "--check" => wants_check = true,
+            "--dump-api" => parsed.dump_api = true,
             _ => {
                 let name = arg.trim_start_matches('-');
                 if !arg.starts_with("--") || !presets.iter().any(|p| p == name) {
@@ -66,6 +78,9 @@ pub fn parse(args: impl IntoIterator<Item = String>, presets: &[String]) -> Cli 
                 parsed.preset = Some(name.to_string());
             }
         }
+    }
+    if wants_check {
+        return Cli::Exit { text: "feather : --check demande un fichier (extension .lua, dossier d'extension, thème .toml)".into(), code: 2 };
     }
     if wants_install {
         return Cli::Exit { text: "feather : --install demande un nom (clangd, basedpyright, autotyping…)".into(), code: 2 };
@@ -89,6 +104,10 @@ fn usage(presets: &[String]) -> String {
            --install NOM\n               \
                         installe un serveur de langage ou un outil (clangd,\n               \
                         basedpyright, bash-language-server, autotyping) et s'arrête\n  \
+           --check FICHIER\n               \
+                        vérifie une extension (.lua ou son dossier) ou un thème\n               \
+                        (.toml) sans ouvrir l'éditeur\n  \
+           --dump-api   écrit les définitions de l'API Lua pour lua-language-server\n  \
            --bench      mesure les performances (voir docs/DESIGN.md)\n  \
            --version    affiche la version\n  \
            --help       affiche cette aide\n",
@@ -143,6 +162,13 @@ mod tests {
         for flag in ["-a", "--add"] {
             assert_eq!(run(&[flag, "tests"]), Cli::Run(Args { path: Some("tests".into()), add: true, ..Args::default() }));
         }
+    }
+
+    #[test]
+    fn check_takes_a_path_and_dump_api_stands_alone() {
+        assert_eq!(run(&["--check", "my.lua"]), Cli::Run(Args { check: Some("my.lua".into()), ..Args::default() }));
+        assert!(matches!(run(&["--check"]), Cli::Exit { code: 2, .. }));
+        assert_eq!(run(&["--dump-api"]), Cli::Run(Args { dump_api: true, ..Args::default() }));
     }
 
     #[test]

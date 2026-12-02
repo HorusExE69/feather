@@ -3,7 +3,17 @@
 -- concernés), la norme vérifiée, ses erreurs soulignées dans le code. La
 -- commande vérifie n'importe quel fichier. Rien ne se passe si norminette
 -- n'est pas installée.
-feather.extension { description = "Souligne les erreurs de norme dans les .c et .h qui ont un header 42 (norminette), à l'ouverture et à chaque enregistrement." }
+feather.extension {
+  description = "Souligne les erreurs de norme dans les .c et .h qui ont un header 42 (norminette), à l'ouverture et à chaque enregistrement.",
+  guide = [[
+Ouvre ou enregistre un .c ou un .h qui a un header 42 : norminette le vérifie en arrière-plan et chaque erreur est soulignée en rouge, à sa ligne et à sa colonne. Passe la souris dessus pour le message (avec la règle, comme BRACE_NEWLINE) ; F8 va à la suivante, les flèches en haut et en bas montrent celles qui sont hors de l'écran.
+
+Seuls les fichiers qui ont un header 42 sont vérifiés tout seuls, pour ne pas couvrir d'erreurs un projet C qui n'est pas de 42. Pour vérifier n'importe quel fichier, et voir le total dans la barre d'état :
+- palette (ctrl-shift-p) → « Norminette : vérifier le fichier »
+
+Il faut norminette dans le PATH (elle y est sur les postes 42). Sans elle, l'extension ne fait rien.
+]],
+}
 
 local function has_42_header(ctx)
   return ctx.text:find("#+#    #+#", 1, true) ~= nil

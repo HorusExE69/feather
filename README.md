@@ -2,7 +2,7 @@
 
 Un éditeur de code rapide, minimaliste et entièrement personnalisable, pour Linux, macOS et Windows.
 
-> **État : étapes 1 à 3 sur 6 terminées (avec le LSP : autocomplétion, erreurs, installation automatique des serveurs) ; la prochaine est l'étape 4, les extensions.** Feather contient un explorateur de fichiers, un éditeur en onglets avec coloration (C, C++, Python, Rust, shell, Makefile, Markdown, TOML) et sauvegarde automatique, un terminal, des panneaux déplaçables, le split, une palette de commandes, des réglages modifiables depuis l'interface, des presets et la reprise de session. La conception complète et la feuille de route sont dans [docs/DESIGN.md](docs/DESIGN.md).
+> **État : étapes 1 à 4 sur 6 terminées (LSP, extensions Lua avec les extensions 42 et le typage Python) ; la prochaine est l'étape 5, les finitions.** Feather contient un explorateur de fichiers, un éditeur en onglets avec coloration (C, C++, Python, Rust, shell, Makefile, Markdown, TOML) et sauvegarde automatique, un terminal, des panneaux déplaçables, le split, une palette de commandes, des réglages modifiables depuis l'interface, des presets et la reprise de session. La conception complète et la feuille de route sont dans [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Essayer le prototype
 
@@ -68,7 +68,7 @@ Python : basedpyright est réglé au niveau « standard » (celui de pyright, pr
 
 ## Extensions (Lua)
 
-Les extensions ont leur onglet, **Extensions** (`ctrl-shift-x`, ou la palette) : chacune avec sa description, ses commandes et leurs touches, son erreur éventuelle, et un bouton pour la couper (`[extensions] disabled` dans `settings.toml`).
+Les extensions ont leur onglet, **Extensions** (`ctrl-shift-x`, ou la palette) : chacune avec sa description et un bouton pour la couper (`[extensions] disabled` dans `settings.toml`) ; un clic ouvre sa page, avec son guide, ses commandes et leurs touches, et son erreur éventuelle.
 
 Fournies avec Feather :
 
@@ -103,7 +103,11 @@ feather.on("save", function(ctx)
 end)
 ```
 
-Une commande reçoit `ctx` : `ctx.path`, `ctx.language`, `ctx.text`, `ctx.line`, `ctx.column` (à partir de 1), et elle demande des choses à Feather, faites quand elle a fini : `ctx:set_text(s)` (remplace tout le texte, `ctrl-z` l'annule), `ctx:insert(s)` (au curseur), `ctx:notify(s)` (barre d'état), `ctx:open(chemin, ligne)`, `ctx:run { "programme", "arg", cwd = …, done = function(ctx, r) … end }` (lancé en arrière-plan ; `r.code`, `r.stdout`, `r.stderr`), `ctx:diagnostics("source", { { line = 3, column = 5, end_column = 9, message = "…", severity = "error" }, … })` (soulignés avec les erreurs du serveur de langage ; une nouvelle liste de la même source remplace l'ancienne). Les extensions fournies (`crates/feather/extensions/*.lua`) sont de bons exemples. `feather.find("autotyping")` donne le chemin d'un programme installé par Feather ou présent dans le `PATH` (ou `nil`). `feather.api` vaut 1, la version de cette API. Une erreur dans une extension s'affiche dans la barre d'état et dans Réglages → Extensions, sans rien casser d'autre ; une fonction qui tourne plus de 2 secondes est arrêtée. Les raccourcis de `keymap.toml` passent avant ceux des extensions.
+Une commande reçoit `ctx` : `ctx.path`, `ctx.language`, `ctx.text`, `ctx.line`, `ctx.column` (à partir de 1), et elle demande des choses à Feather, faites quand elle a fini : `ctx:set_text(s)` (remplace tout le texte, `ctrl-z` l'annule), `ctx:insert(s)` (au curseur), `ctx:notify(s)` (barre d'état), `ctx:open(chemin, ligne)`, `ctx:run { "programme", "arg", cwd = …, done = function(ctx, r) … end }` (lancé en arrière-plan ; `r.code`, `r.stdout`, `r.stderr`), `ctx:diagnostics("source", { { line = 3, column = 5, end_column = 9, message = "…", severity = "error" }, … })` (soulignés avec les erreurs du serveur de langage ; une nouvelle liste de la même source remplace l'ancienne). Les extensions fournies (`crates/feather/extensions/*.lua`) sont de bons exemples. `feather.extension { description = "…", guide = [[…]] }` donne le texte de sa page (paragraphes séparés par une ligne vide, `- ` pour une puce).
+
+`feather --check extensions/nom.lua` (ou le dossier, ou un thème `.toml`) vérifie sans ouvrir l'éditeur et dit ce que l'extension déclare, ou son erreur. `feather --dump-api > feather-api.lua` écrit les définitions de l'API pour lua-language-server (autocomplétion en écrivant une extension).
+
+**Le SKILL `feather`** (`.claude/skills/feather/`) apprend à un assistant comme Claude à écrire des extensions et des thèmes pour Feather : la démarche, l'API, le format des thèmes, les actions et raccourcis, et des exemples vérifiés par les tests. `feather.find("autotyping")` donne le chemin d'un programme installé par Feather ou présent dans le `PATH` (ou `nil`). `feather.api` vaut 1, la version de cette API. Une erreur dans une extension s'affiche dans la barre d'état et dans Réglages → Extensions, sans rien casser d'autre ; une fonction qui tourne plus de 2 secondes est arrêtée. Les raccourcis de `keymap.toml` passent avant ceux des extensions.
 
 ## Personnaliser
 

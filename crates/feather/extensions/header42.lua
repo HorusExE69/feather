@@ -2,7 +2,19 @@
 -- met à jour), et la ligne « Updated » se met à jour quand un fichier qui
 -- en a un est modifié puis enregistré. Le login vient de $USER, le mail de
 -- $MAIL (sinon login@student.42.fr).
-feather.extension { description = "Le header 42 : ctrl-alt-h l'ajoute, « Updated » suit les enregistrements ($USER, $MAIL)." }
+feather.extension {
+  description = "Le header 42 : ctrl-alt-h l'ajoute, « Updated » suit les enregistrements ($USER, $MAIL).",
+  guide = [[
+ctrl-alt-h ajoute le header 42 en haut du fichier, au caractère près comme le stdheader de vim (80 colonnes, l'art 42). S'il y en a déjà un, il est remis à jour en gardant sa date de création.
+
+Ensuite, à chaque enregistrement d'un fichier modifié, la ligne « Updated » prend la date et l'heure. Un enregistrement sans modification ne la change pas.
+
+- C, C++ : en /* … */
+- Python, shell, Makefile : en # … #
+
+Le login vient de la variable USER et le mail de MAIL (sinon login@student.42.fr). Pour ton vrai mail, ajoute export MAIL="login@student.42lyon.fr" dans ton ~/.zshrc. La touche se change dans keymap.toml ou Réglages → Raccourcis.
+]],
+}
 
 local WIDTH, MARGIN = 80, 5
 local ART = {

@@ -2,7 +2,17 @@
 -- qui a un header 42, les fonctions plus longues sont signalées à leur nom,
 -- à l'ouverture et à chaque enregistrement ; la commande donne le compte de
 -- chacune, dans n'importe quel fichier C.
-feather.extension { description = "Signale les fonctions de plus de 25 lignes dans les fichiers qui ont un header 42 ; la commande compte chacune." }
+feather.extension {
+  description = "Signale les fonctions de plus de 25 lignes dans les fichiers qui ont un header 42 ; la commande compte chacune.",
+  guide = [[
+La norme 42 veut des fonctions de 25 lignes au plus. Dans un fichier qui a un header 42, chaque fonction plus longue est soulignée en jaune à son nom, à l'ouverture et à chaque enregistrement, avec son nombre de lignes.
+
+Pour le compte de chaque fonction du fichier, dans la barre d'état :
+- palette → « Lignes par fonction »
+
+Les fonctions sont repérées au style 42 : l'accolade ouvrante seule en début de ligne, la fermante en début de ligne. Les lignes comptées sont celles entre les deux, comme norminette.
+]],
+}
 
 local MAX = 25
 

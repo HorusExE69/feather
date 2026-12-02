@@ -34,7 +34,7 @@ fn main() {
 
     let config_dir = config::config_dir();
     let presets = config::list_presets(&config_dir);
-    let cli::Args { path, bench, preset, new_window, add, install } = match cli::parse(std::env::args().skip(1), &presets) {
+    let cli::Args { path, bench, preset, new_window, add, install, check, dump_api } = match cli::parse(std::env::args().skip(1), &presets) {
         cli::Cli::Run(args) => args,
         cli::Cli::Exit { text, code } => {
             if code == 0 {
@@ -45,6 +45,15 @@ fn main() {
             std::process::exit(code);
         }
     };
+
+    // feather --dump-api / --check PATH: in the terminal, then done.
+    if dump_api {
+        print!("{}", extensions::API_DEFINITIONS);
+        return;
+    }
+    if let Some(path) = check {
+        std::process::exit(check_from_terminal(&path));
+    }
 
     // feather --install NAME: in the terminal, then done.
     if let Some(name) = install {
@@ -103,6 +112,28 @@ fn main() {
         })
         .detach();
     });
+}
+
+/// Checks an extension (.lua, or its folder) or a theme (.toml).
+fn check_from_terminal(path: &std::path::Path) -> i32 {
+    let result = if path.extension().is_some_and(|x| x == "toml") {
+        std::fs::read_to_string(path)
+            .map_err(|e| e.to_string())
+            .and_then(|text| config::parse_theme(&text))
+            .map(|theme| format!("thème « {} » : OK", theme.name))
+    } else {
+        extensions::check_extension(path)
+    };
+    match result {
+        Ok(report) => {
+            println!("{report}");
+            0
+        }
+        Err(e) => {
+            eprintln!("{} : {e}", path.display());
+            1
+        }
+    }
 }
 
 /// Installs a language server or tool where Feather looks for them.

@@ -10,7 +10,7 @@
 //!
 //! ```lua
 //! feather.api                            -- 1
-//! feather.extension { description = "…" }
+//! feather.extension { description = "…", guide = [[how to use it]] }
 //! feather.command {
 //!   id = "hello.say", title = "Dire bonjour", key = "ctrl-alt-b",
 //!   run = function(ctx) ctx:notify("Bonjour " .. (ctx.path or "")) end,
@@ -46,7 +46,16 @@ const TIME_LIMIT: Duration = Duration::from_secs(2);
 pub const BUILT_IN: &[(&str, &str, &[(&str, &str)])] = &[
     (
         "verdant",
-        r#"feather.extension { description = "Le thème Verdant : menthe, sakura, lavande et pêche sur un fond prune." }"#,
+        r#"feather.extension {
+  description = "Le thème Verdant : menthe, sakura, lavande et pêche sur un fond prune.",
+  guide = [[
+Choisis-le dans Réglages → Apparence → Thème, ou mets theme = "Verdant" dans settings.toml. Les couleurs du terminal suivent.
+
+Désactivée, l'extension retire Verdant de la liste des thèmes (le thème sombre reprend la main s'il était choisi).
+
+Pour faire ton thème à partir de lui : copie crates/feather/themes/verdant.toml (dans le dépôt de Feather) dans le dossier themes/ de ta config, change name et les couleurs, puis choisis-le par son nom.
+]],
+}"#,
         &[("verdant.toml", include_str!("../themes/verdant.toml"))],
     ),
     ("norminette", include_str!("../extensions/norminette.lua"), &[]),
@@ -76,6 +85,8 @@ pub struct Info {
     pub name: String,
     pub origin: Origin,
     pub description: String,
+    /// How to use it, in a few paragraphs ("- " starts a bullet).
+    pub guide: String,
     pub enabled: bool,
     pub error: Option<String>,
     pub commands: Vec<CommandInfo>,
@@ -176,6 +187,7 @@ impl Extensions {
                     name: name.clone(),
                     origin,
                     description: String::new(),
+                    guide: String::new(),
                     enabled,
                     error: None,
                     commands: Vec::new(),
@@ -262,6 +274,7 @@ impl Loaded {
         lua.load(source).set_name(self.info.name.as_str()).exec().map_err(|e| short(&e))?;
         let registered = std::mem::take(&mut *registered.borrow_mut());
         self.info.description = registered.description;
+        self.info.guide = registered.guide;
         for (info, run) in registered.commands {
             self.commands.insert(info.id.clone(), run);
             self.info.commands.push(info);
@@ -301,6 +314,7 @@ impl Loaded {
 #[derive(Default)]
 struct Registered {
     description: String,
+    guide: String,
     commands: Vec<(CommandInfo, RegistryKey)>,
     hooks: HashMap<String, Vec<RegistryKey>>,
 }
@@ -312,7 +326,9 @@ fn install_api(lua: &Lua, registered: &Rc<RefCell<Registered>>) -> mlua::Result<
     feather.set(
         "extension",
         lua.create_function(move |_, spec: Table| {
-            r.borrow_mut().description = spec.get::<Option<String>>("description")?.unwrap_or_default();
+            let mut r = r.borrow_mut();
+            r.description = spec.get::<Option<String>>("description")?.unwrap_or_default();
+            r.guide = spec.get::<Option<String>>("guide")?.unwrap_or_default();
             Ok(())
         })?,
     )?;
@@ -472,6 +488,146 @@ fn short(error: &mlua::Error) -> String {
     let text = error.to_string();
     text.lines().next().unwrap_or("erreur").trim().to_string()
 }
+
+/// `feather --check`: loads an extension (a .lua file, or a folder with
+/// init.lua and themes) and says what it declares, or its error.
+pub fn check_extension(path: &Path) -> Result<String, String> {
+    let (source, themes) = if path.is_dir() {
+        let source = std::fs::read_to_string(path.join("init.lua")).map_err(|e| format!("init.lua : {e}"))?;
+        let mut themes = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(path.join("themes")) {
+            for entry in entries.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "toml")) {
+                themes.push(entry.path());
+            }
+        }
+        (source, themes)
+    } else {
+        (std::fs::read_to_string(path).map_err(|e| e.to_string())?, Vec::new())
+    };
+    let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let info = Info {
+        name: name.clone(),
+        origin: Origin::User(path.to_path_buf()),
+        description: String::new(),
+        guide: String::new(),
+        enabled: true,
+        error: None,
+        commands: Vec::new(),
+        themes: Vec::new(),
+    };
+    let mut loaded = Loaded { info, lua: None, commands: HashMap::new(), hooks: HashMap::new() };
+    loaded.start(&source)?;
+    let mut report = format!("extension « {name} » : OK (API {API_VERSION})\n");
+    if loaded.info.description.is_empty() {
+        report.push_str("  (pas de description : feather.extension { description = \"…\" })\n");
+    } else {
+        report.push_str(&format!("  {}\n", loaded.info.description));
+    }
+    for command in &loaded.info.commands {
+        let key = command.key.as_ref().map(|k| format!(" [{k}]")).unwrap_or_default();
+        report.push_str(&format!("  commande {} : {}{key}\n", command.id, command.title));
+    }
+    let mut events: Vec<&String> = loaded.hooks.keys().collect();
+    events.sort();
+    for event in events {
+        report.push_str(&format!("  sur « {event} » : {} fonction(s)\n", loaded.hooks[event].len()));
+    }
+    for theme in themes {
+        report.push_str(&format!("  thème {} : à vérifier avec feather --check {}\n", theme.display(), theme.display()));
+    }
+    Ok(report.trim_end().to_string())
+}
+
+/// The API as lua-language-server definitions (`feather --dump-api`), for
+/// completion and type checks while writing an extension.
+pub const API_DEFINITIONS: &str = r#"---@meta
+-- Feather's extension API, version 1. Written by `feather --dump-api`.
+-- Put this file where lua-language-server sees it (next to your
+-- extension, or in a folder listed in .luarc.json's workspace.library).
+
+---@class FeatherCommandSpec
+---@field id string Unique, like "my_extension.do_it".
+---@field title? string Shown in the palette (the id by default).
+---@field key? string A default key, like "ctrl-alt-j" (keymap.toml wins).
+---@field run fun(ctx: FeatherContext)
+
+---@class FeatherExtensionSpec
+---@field description? string One line, shown in the Extensions tab.
+---@field guide? string How to use it: paragraphs split by blank lines, "- " for bullets.
+
+---@class FeatherRunSpec
+---@field [integer] string The program, then its arguments.
+---@field cwd? string The folder it runs in.
+---@field done? fun(ctx: FeatherContext, result: FeatherRunResult) Called when it ends.
+
+---@class FeatherRunResult
+---@field code integer Exit code (-1 if it could not start).
+---@field stdout string
+---@field stderr string
+
+---@class FeatherProblem
+---@field line integer From 1.
+---@field column? integer From 1 (1 by default).
+---@field end_column? integer From 1; to the end of the line when absent.
+---@field message string
+---@field severity? "error"|"warning"|"info"|"hint" "warning" by default.
+
+---@class FeatherContext
+---@field path string|nil The file, if it has one.
+---@field language string "c", "python", "bash", "markdown", "text"…
+---@field text string The whole text, as in the editor (saved or not).
+---@field line integer The cursor's line, from 1.
+---@field column integer The cursor's column, from 1.
+local FeatherContext = {}
+
+--- Replaces the whole text (one undo step). Nothing happens if it is the same.
+---@param text string
+function FeatherContext:set_text(text) end
+
+--- Types text at the cursor (over the selection).
+---@param text string
+function FeatherContext:insert(text) end
+
+--- A short message in the status bar.
+---@param message string
+function FeatherContext:notify(message) end
+
+--- Opens a file, at a line if given.
+---@param path string
+---@param line? integer
+function FeatherContext:open(path, line) end
+
+--- Runs a program in the background; `done` gets a fresh context and the result.
+---@param spec FeatherRunSpec
+function FeatherContext:run(spec) end
+
+--- The file's problems from `source` (they replace that source's earlier ones),
+--- underlined with the language server's.
+---@param source string
+---@param problems FeatherProblem[]
+function FeatherContext:diagnostics(source, problems) end
+
+---@class Feather
+---@field api integer The API version: 1.
+feather = {}
+
+---@param spec FeatherExtensionSpec
+function feather.extension(spec) end
+
+--- A command: in the palette, and on its key if it has one.
+---@param spec FeatherCommandSpec
+function feather.command(spec) end
+
+--- Runs `run` on an event: "save" (after each write) or "open".
+---@param event "save"|"open"
+---@param run fun(ctx: FeatherContext)
+function feather.on(event, run) end
+
+--- The path of a program Feather installed (feather --install) or found in the PATH.
+---@param name string
+---@return string|nil
+function feather.find(name) end
+"#;
 
 /// Runs a program (blocking: off the interface's thread).
 #[cfg(test)]
@@ -676,10 +832,58 @@ mod tests {
     }
 
     #[test]
+    fn check_reports_what_an_extension_declares_or_its_error() {
+        let (dir, _) = with("checked", r#"feather.extension { description = "vérifiée" }
+feather.command { id = "checked.go", title = "Aller", key = "ctrl-alt-g", run = function() end }
+feather.on("save", function() end)"#);
+        let report = check_extension(&dir.join("checked.lua")).unwrap();
+        assert!(report.contains("OK") && report.contains("vérifiée"), "{report}");
+        assert!(report.contains("commande checked.go : Aller [ctrl-alt-g]") && report.contains("sur « save »"), "{report}");
+        std::fs::write(dir.join("broken.lua"), "feather.on(\"tick\", function() end)").unwrap();
+        let error = check_extension(&dir.join("broken.lua")).unwrap_err();
+        assert!(error.contains("tick"), "{error}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_api_definitions_cover_the_whole_api() {
+        for name in ["feather.extension", "feather.command", "feather.on", "feather.find", ":set_text", ":insert", ":notify", ":open", ":run", ":diagnostics"] {
+            assert!(API_DEFINITIONS.contains(name), "{name}");
+        }
+    }
+
+    /// The SKILL's examples (.claude/skills/feather/examples) load and do
+    /// what their guides say.
+    #[test]
+    fn the_skill_examples_work() {
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.claude/skills/feather/examples");
+        let mut extensions = Extensions::load(Some(&examples), &[]);
+        assert!(extensions.first_error().is_none(), "{:?}", extensions.first_error());
+        assert!(extensions.themes().iter().any(|t| t.contains("Todo nuit")), "todo42 brings its theme");
+
+        let ctx = Context { path: Some("/p/main.c".into()), language: "c".into(), line: 4, ..Default::default() };
+        let actions = extensions.run_command("hello.sign", &ctx).unwrap();
+        assert!(matches!(&actions[0], Action::Insert(s) if s == "/* écrit dans main.c */"));
+
+        let text = "int x; // TODO: rename\n\n/* FIXME leak */\n";
+        let actions = extensions.fire("open", &Context { text: text.into(), ..Default::default() });
+        let items = actions.iter().find_map(|a| match a {
+            Action::Diagnostics { source, items } if source == "todo" => Some(items.clone()),
+            _ => None,
+        });
+        let items = items.expect("todo42 underlines");
+        assert_eq!(items.iter().map(|p| (p.line, p.severity.as_str())).collect::<Vec<_>>(), [(1, "warning"), (3, "error")]);
+        assert_eq!(items[0].message, "TODO : rename");
+    }
+
+    #[test]
     fn verdant_is_a_built_in_extension_that_can_be_turned_off() {
         let on = Extensions::load(None, &[]);
         assert_eq!(on.themes().len(), 1);
         assert!(on.first_error().is_none(), "the built-in extensions load: {:?}", on.first_error());
+        for info in on.infos() {
+            assert!(!info.guide.trim().is_empty() && !info.description.is_empty(), "{} has a description and a guide", info.name);
+        }
         assert!(on.themes()[0].contains("name = \"Verdant\""));
         let off = Extensions::load(None, &["verdant".to_string()]);
         assert!(off.themes().is_empty());

@@ -3,7 +3,22 @@
 -- Serveurs de langage). « sûrs » : seulement ce qui ne peut pas être faux
 -- (-> None, les types de retour simples, les paramètres à valeur par
 -- défaut) ; « plus » devine aussi d'après les noms.
-feather.extension { description = "Ajoute les annotations de type évidentes à un fichier Python (autotyping), à la demande ou à chaque enregistrement." }
+feather.extension {
+  description = "Ajoute les annotations de type évidentes à un fichier Python (autotyping), à la demande ou à chaque enregistrement.",
+  guide = [[
+Dans un fichier Python, palette (ctrl-shift-p) → « Python : ajouter les types ». Les annotations qui ne peuvent pas être fausses sont ajoutées d'un coup, et ctrl-z les retire :
+- -> None pour une fonction qui ne renvoie rien
+- les retours simples (int, str, bool…)
+- les paramètres dont la valeur par défaut donne le type : verbose=False devient verbose: bool = False
+- les méthodes comme __str__ ou __len__
+
+« Python : ajouter les types (plus agressif) » devine aussi d'après les noms (path, count…) : à relire.
+
+« Python : types à chaque enregistrement » le fait tout seul, comme un formateur, jusqu'à la fermeture de Feather. Si tu tapes pendant qu'il travaille, son résultat est abandonné : ta frappe passe d'abord.
+
+Il faut autotyping : feather --install autotyping dans un terminal (3 Mo), ou Réglages → Serveurs de langage.
+]],
+}
 
 local on_save = false
 
