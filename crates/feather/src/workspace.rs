@@ -3192,6 +3192,39 @@ while True:
         assert!(enabled(cx));
     }
 
+    /// The pytypes command from the palette, with the real autotyping:
+    /// `cargo test real_pytypes -- --ignored`.
+    #[gpui_kit::test]
+    #[ignore]
+    fn real_pytypes_from_the_palette(cx: &mut TestAppContext) {
+        if crate::lsp::servers::find_tool("autotyping").is_none() {
+            return;
+        }
+        let dir = project("pytypes");
+        let code = "def main():\n    coucou = \"coucou\"\n    tabbb = [1,4,2,7,5]\n\n    print(coucou)\n    print(tabbb)\n";
+        std::fs::write(dir.join("src/main.py"), code).unwrap();
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.executor().allow_parking();
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("src/main.py"), window, cx)));
+        cx.run_until_parked();
+        let editor = cx.update(|_, cx| workspace.read(cx).editor_of_path(&dir.join("src/main.py"), cx).unwrap());
+        cx.simulate_keystrokes("ctrl-shift-p");
+        cx.simulate_input("typer");
+        cx.simulate_keystrokes("enter");
+        let text = |cx: &mut VisualTestContext| cx.update(|_, cx| editor.read(cx).state.read(cx).text().to_string());
+        for _ in 0..300 {
+            cx.run_until_parked();
+            if text(cx).contains("-> None") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let notice = cx.update(|_, cx| workspace.read(cx).notice.as_ref().map(|(n, _)| n.to_string()));
+        eprintln!("notice: {notice:?}\n{}", text(cx));
+        assert!(text(cx).starts_with("def main() -> None:"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[gpui_kit::test]
     fn the_tab_mode_applies_from_startup(cx: &mut TestAppContext) {
         // Settings loaded before the window exists, as at a real startup.

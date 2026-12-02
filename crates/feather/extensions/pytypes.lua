@@ -6,15 +6,15 @@
 feather.extension {
   description = "Ajoute les annotations de type évidentes à un fichier Python (autotyping), à la demande ou à chaque enregistrement.",
   guide = [[
-Dans un fichier Python, palette (ctrl-shift-p) → « Python : ajouter les types ». Les annotations qui ne peuvent pas être fausses sont ajoutées d'un coup, et ctrl-z les retire :
+Dans un fichier Python, palette (ctrl-shift-p), tape « typer » → « Python : typer le fichier ». Les annotations qui ne peuvent pas être fausses sont ajoutées d'un coup, et ctrl-z les retire :
 - -> None pour une fonction qui ne renvoie rien
 - les retours simples (int, str, bool…)
 - les paramètres dont la valeur par défaut donne le type : verbose=False devient verbose: bool = False
 - les méthodes comme __str__ ou __len__
 
-« Python : ajouter les types (plus agressif) » devine aussi d'après les noms (path, count…) : à relire.
+« Python : typer plus » devine aussi d'après les noms (path, count…) : à relire.
 
-« Python : types à chaque enregistrement » le fait tout seul, comme un formateur, jusqu'à la fermeture de Feather. Si tu tapes pendant qu'il travaille, son résultat est abandonné : ta frappe passe d'abord.
+« Python : typer à chaque enregistrement » le fait tout seul, comme un formateur, jusqu'à la fermeture de Feather. Si tu tapes pendant qu'il travaille, son résultat est abandonné : ta frappe passe d'abord.
 
 Il faut autotyping : feather --install autotyping dans un terminal (3 Mo), ou Réglages → Serveurs de langage.
 ]],
@@ -68,9 +68,9 @@ local function add_types(ctx, flags, quiet)
   ctx:run(command)
 end
 
-feather.command { id = "pytypes.safe", title = "Python : ajouter les types", run = function(ctx) add_types(ctx, SAFE, false) end }
-feather.command { id = "pytypes.aggressive", title = "Python : ajouter les types (plus agressif)", run = function(ctx) add_types(ctx, { "--aggressive" }, false) end }
-feather.command { id = "pytypes.on_save", title = "Python : types à chaque enregistrement (activer ou couper)", run = function(ctx)
+feather.command { id = "pytypes.safe", title = "Python : typer le fichier (ajouter les types)", run = function(ctx) add_types(ctx, SAFE, false) end }
+feather.command { id = "pytypes.aggressive", title = "Python : typer plus (deviner d'après les noms)", run = function(ctx) add_types(ctx, { "--aggressive" }, false) end }
+feather.command { id = "pytypes.on_save", title = "Python : typer à chaque enregistrement (activer ou couper)", run = function(ctx)
   on_save = not on_save
   ctx:notify(on_save and "Types à chaque enregistrement : activés (jusqu'à la fermeture de Feather)" or "Types à chaque enregistrement : coupés")
 end }

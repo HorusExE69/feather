@@ -65,15 +65,25 @@ fn main() {
     let socket = if bench { None } else { instance::socket_path(&config_dir, preset.as_deref()) };
     if let Some(socket) = &socket {
         let target = path.clone().unwrap_or_else(|| PathBuf::from("."));
-        let request = instance::Request { path: std::path::absolute(&target).unwrap_or(target), new_window, add };
-        if instance::forward(socket, &request) {
-            return;
+        let request = instance::Request {
+            path: std::path::absolute(&target).unwrap_or(target),
+            new_window,
+            add,
+            build: instance::build_id(),
+        };
+        match instance::forward(socket, &request) {
+            instance::Forwarded::Yes => return,
+            instance::Forwarded::No => {}
+            instance::Forwarded::OtherBuild => eprintln!(
+                "feather : un Feather d'un autre exécutable (plus ancien ?) est ouvert ; celui-ci démarre à part. \
+                 Ferme l'ancien pour que les prochains lancements le rejoignent."
+            ),
         }
     }
     // Otherwise this one takes the next launches' requests.
     let (requests, mut incoming) = futures::channel::mpsc::unbounded::<instance::Request>();
     let _listening = socket.as_ref().and_then(|socket| {
-        instance::listen(socket, move |request| {
+        instance::listen(socket, instance::build_id(), move |request| {
             let _ = requests.unbounded_send(request);
         })
     });
