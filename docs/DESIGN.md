@@ -114,6 +114,12 @@ Chaque serveur installable est décrit par une recette `github`, `npm` ou `pip`.
 
 **L'étape 2 est terminée le 1er décembre 2026.**
 
+## Demandes du 2 décembre 2026
+
+Faites : Tab pour prendre la complétion (action `editor::AcceptCompletion`, liée à `tab` dans `EditorPanel > Input` pour passer avant l'indentation de l'éditeur ; sans menu ouvert, elle laisse passer et Tab indente ; `[editor] accept_completion` = `tab` / `enter` / `both`, en mode `tab` Entrée ferme le menu et va à la ligne) ; les bulles de l'éditeur (survol, erreur, complétion) se ferment quand il perd le focus et à l'ouverture de la palette ou des réglages ; `--add` (racines multiples dans l'explorateur et `ctrl-p`, la fenêtre visée est celle activée en dernier, les dossiers ajoutés sont dans la session) ; un fichier ouvert seul ne liste que lui ; basedpyright en mode `standard` (Feather répond aux `workspace/configuration` des serveurs avec leurs réglages, section par section) : sur A-Maze-Ing, 11 avertissements de son mode `recommended` (`reportUnusedCallResult` sur `f.write`, `reportUnannotatedClassAttribute`, `reportImplicitStringConcatenation`) et aucune erreur réelle.
+
+Pour plus tard : l'interface en plusieurs langues (français, anglais…) ; Verdant livré comme une extension, avec un onglet « Extensions » à côté des réglages (étape 4). À ne pas oublier : l'extension de typage Python (étape 4). Le terminal WSL sous Windows est déjà fait (étape 2).
+
 ## Idées ajoutées le 1er décembre 2026
 
 **Faites tout de suite :**
@@ -126,7 +132,7 @@ Chaque serveur installable est décrit par une recette `github`, `npm` ou `pip`.
 **Pour plus tard, à leur étape :**
 - **Modes d'onglets : faits** (normal, aperçu, replié, et compact ajouté ensuite : la barre reste, seul l'onglet actif montre son nom, les autres au survol). Voir « Configuration ».
 - **Presets : faits** (voir « Configuration »). La commande courte `fth` viendra avec `install.sh` (étape 6).
-- **Flèches d'erreurs hors écran (étape 3) :** une flèche en haut de l'éditeur pour les erreurs au-dessus de la partie visible, une en bas pour celles en dessous. Plus la flèche est à droite, plus l'erreur est loin. Survol : la ligne ; une touche : le détail de l'erreur ; un clic : on y va.
+- **Flèches d'erreurs hors écran (faites, `src/problems.rs`) :** une flèche en haut de l'éditeur pour les erreurs au-dessus de la partie visible, une en bas pour celles en dessous. Position : `ln(1 + distance) / ln(1 + lignes du fichier)`, donc les erreurs proches s'étalent et une distance tombe toujours au même endroit ; 48 places par barre, les erreurs d'une même place partagent une flèche qui montre la plus grave. Survol : la ligne et son code ; `alt` : les messages ; clic : on y va. `F8` / `shift-F8` : erreur suivante / précédente. Les lignes visibles viennent de `visible_row_range()` de gpui-kit (lignes affichées : avec des plis, approximatif).
 - **Extension Python qui ajoute les types (étape 4) :** ajoute automatiquement les annotations de type à un fichier Python, comme un formateur. Ce sera une extension Lua appuyée sur un outil existant (à choisir), et un bon exemple pour le SKILL.
 - **Split (fait le 1er décembre 2026, avancé de l'étape 5) :** `mod-\` ouvre la recherche de fichier, et le fichier choisi va dans une nouvelle zone de code à droite de la zone actuelle (`mod-shift-\` : en dessous) ; déjà ouvert ailleurs, il y est déplacé, et seul dans sa zone, il reste où il est. `mod-1` à `mod-4` vont dans les zones (ordre de l'arbre : gauche à droite, haut en bas) ; dans une zone dont l'onglet affiché n'est pas un fichier (réglages, terminal), le focus va à son dernier fichier, donc `mod-1` reste « revenir au code ». `mod-2` quand il n'y a qu'une zone ouvre la recherche pour la créer. Un fichier ouvert va dans la zone en cours (celle de l'éditeur qui a le focus, sinon du dernier utilisé), `mod-tab` tourne dans cette zone, et `mod-w` laisse le dock donner le focus au fichier suivant de la même zone. Un fichier n'a qu'une vue : l'afficher dans deux zones demanderait deux vues sur un même texte, ce que l'éditeur de gpui-kit ne fait pas (à revoir si besoin).
 - **Ordre libre dans l'explorateur (étape 5) :** glisser un fichier ou un dossier pour le ranger où l'on veut. L'ordre choisi est mémorisé par dossier.

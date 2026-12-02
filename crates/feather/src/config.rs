@@ -37,12 +37,30 @@ pub struct EditorSettings {
     pub font_size: f32,
     /// Milliseconds after the last keystroke; 0 turns autosave off.
     pub autosave_delay_ms: u64,
+    pub accept_completion: AcceptCompletion,
 }
 
 impl Default for EditorSettings {
     fn default() -> Self {
-        Self { font_family: "JetBrainsMono Nerd Font".into(), font_size: 13., autosave_delay_ms: 1000 }
+        Self {
+            font_family: "JetBrainsMono Nerd Font".into(),
+            font_size: 13.,
+            autosave_delay_ms: 1000,
+            accept_completion: AcceptCompletion::default(),
+        }
     }
+}
+
+/// Which key takes the proposal of the completion menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AcceptCompletion {
+    /// Tab (or the key bound to editor::AcceptCompletion); Enter goes to
+    /// the next line.
+    #[default]
+    Tab,
+    Enter,
+    Both,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -324,6 +342,10 @@ font_size = 13
 # Sauvegarde automatique, en millisecondes après la dernière frappe.
 # 0 la désactive (ctrl-s enregistre toujours).
 autosave_delay_ms = 1000
+# La touche qui prend la proposition de l'autocomplétion : "tab" (Entrée va
+# alors à la ligne), "enter" ou "both". La touche de "tab" se change comme
+# les autres raccourcis (action editor::AcceptCompletion).
+accept_completion = "tab"
 
 [terminal]
 font_family = "JetBrainsMono Nerd Font"
@@ -545,7 +567,7 @@ pub fn active_preset(cx: &App) -> Option<&str> {
 }
 
 /// Options of Feather itself: no preset may take their name.
-pub const RESERVED_FLAGS: &[&str] = &["version", "bench", "help", "new-window", "preset", "check", "dump-api"];
+pub const RESERVED_FLAGS: &[&str] = &["version", "bench", "help", "new-window", "add", "preset", "check", "dump-api"];
 
 /// A preset's name is its command-line option: lowercase letters, digits,
 /// `-` and `_`, starting with a letter or a digit.

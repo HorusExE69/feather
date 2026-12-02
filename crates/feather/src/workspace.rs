@@ -215,6 +215,8 @@ pub struct Workspace {
     project_dir: PathBuf,
     /// The canonical project folder whose session this window saves.
     session_key: Option<PathBuf>,
+    /// When this window was last in front.
+    pub last_active: Instant,
     /// The window's place, kept for saving when there is no window at hand
     /// (on quit).
     window_state: Option<session::WindowState>,
@@ -257,7 +259,7 @@ impl Workspace {
             .and_then(|d| d.file_name().map(|n| n.to_string_lossy().to_string()))
             .unwrap_or_default()
             .into();
-        let editor = EditorPanel::new(file, window, cx);
+        let editor = EditorPanel::new(file.clone(), window, cx);
         let terminal = TerminalPanel::new(dir.clone(), window, cx);
         let explorer = ExplorerPanel::new(dir.clone(), cx);
 
@@ -317,6 +319,7 @@ impl Workspace {
             project_dir: dir,
             project_name,
             session_key,
+            last_active: Instant::now(),
             window_state: None,
             last_session: String::new(),
             bench: if bench { Bench::Warmup(30) } else { Bench::Off },
@@ -336,7 +339,26 @@ impl Workspace {
         // ("system" theme, tab mode...): later changes come through the observer.
         this.apply_settings(window, cx);
         this.keep_session(window, cx);
+        // A file opened alone: the file list shows it, not its whole folder.
+        if let Some(file) = &file {
+            let file = file.canonicalize().unwrap_or_else(|_| file.clone());
+            this.explorer.update(cx, |x, cx| x.show_only(file, cx));
+        }
+        // When this window was last in front: feather --add goes there.
+        let active = cx.observe_window_activation(window, |this, window, _| {
+            if window.is_window_active() {
+                this.last_active = Instant::now();
+            }
+        });
+        this._subscriptions.push(active);
         this
+    }
+
+    /// feather --add: one more folder in the file list (and ctrl-p).
+    pub fn add_folder(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let path = path.canonicalize().unwrap_or(path);
+        self.explorer.update(cx, |x, cx| x.add_root(path, cx));
+        cx.notify();
     }
 
     /// This window saves no session (a second window on a folder).
@@ -394,6 +416,7 @@ impl Workspace {
     /// What is open and where, for this window's folder.
     pub fn session(&self, cx: &App) -> Option<session::Session> {
         let project = self.session_key.clone()?;
+        let folders: Vec<PathBuf> = self.explorer.read(cx).roots().iter().filter(|r| **r != project).cloned().collect();
         let dock = self.dock.read(cx);
         let file_of = |id: &PanelId| {
             let editor = self.editors.iter().find(|e| PanelId::from(e.entity_id()) == *id)?;
@@ -443,12 +466,16 @@ impl Workspace {
             active,
             terminal: Some(place(self.terminal_at)),
             explorer: Some(place(self.explorer_at)),
+            folders,
         })
     }
 
     /// Puts back a saved session: the panels where they were, the code
     /// areas and their files (those still there), cursors, the focused file.
     pub fn restore(&mut self, saved: session::Session, window: &mut Window, cx: &mut Context<Self>) {
+        for folder in saved.folders.iter().filter(|f| f.is_dir()) {
+            self.add_folder(folder.clone(), cx);
+        }
         // The terminal and the file list, in their regions (not the center:
         // they go back to their default region from there).
         let mut open = Vec::new();
@@ -661,6 +688,7 @@ impl Workspace {
 
     /// ctrl-,: the settings page, in a tab of the center.
     fn open_settings_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_bubbles(cx);
         let open = self
             .settings_page
             .clone()
@@ -754,6 +782,17 @@ impl Workspace {
             }
         });
         self._subscriptions.push(focus);
+        // The focus leaves the editor (the palette opens, ctrl-` ...): its
+        // hover, error and completion bubbles go with it, rather than stay
+        // drawn over whatever comes.
+        let bubbles = editor.read(cx).state.clone();
+        let blur = cx.on_focus_out(&handle, window, move |_: &mut Self, _, _, cx| {
+            bubbles.update(cx, |s, cx| {
+                s.dismiss_lsp_overlays(cx);
+                s.clear_diagnostic_popover(cx);
+            });
+        });
+        self._subscriptions.push(blur);
         self.attach_language_server(&editor, cx);
         self.active_editor = Some(editor.clone());
         let path = editor.read(cx).path().map(Path::to_path_buf);
@@ -877,6 +916,7 @@ impl Workspace {
     /// Asks something in the palette; the answer comes back as
     /// [`PaletteEvent::Answer`].
     fn ask(&mut self, question: Question, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_bubbles(cx);
         let presets = config::loaded_dir(cx).map(|dir| config::list_presets(&dir)).unwrap_or_default();
         let (prompt, options, free) = match question {
             Question::NewPreset => (
@@ -1272,6 +1312,7 @@ impl Workspace {
             c("Envoyer le panneau à droite", Box::new(MovePanelRight)),
             c("Envoyer le panneau en bas", Box::new(MovePanelDown)),
             c("Envoyer le panneau au centre", Box::new(MovePanelCenter)),
+            c("Prendre la complétion", Box::new(editor_panel::AcceptCompletion)),
             c("Aller à la zone de code 1", Box::new(FocusGroup1)),
             c("Aller à la zone de code 2", Box::new(FocusGroup2)),
             c("Aller à la zone de code 3", Box::new(FocusGroup3)),
@@ -1324,9 +1365,22 @@ impl Workspace {
     }
 
     /// Opens the palette: "" for files, ">" for commands, ":" for a line.
+    /// Closes every editor's hover, error and completion bubbles.
+    fn dismiss_bubbles(&self, cx: &mut Context<Self>) {
+        for editor in &self.editors {
+            let state = editor.read(cx).state.clone();
+            state.update(cx, |s, cx| {
+                s.dismiss_lsp_overlays(cx);
+                s.clear_diagnostic_popover(cx);
+            });
+        }
+    }
+
     fn open_palette(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_bubbles(cx);
         let return_focus = window.focused(cx);
-        let palette = Palette::new(&self.project_dir, Self::palette_commands(), query, window, cx);
+        let roots = self.explorer.read(cx).roots().to_vec();
+        let palette = Palette::new(&roots, Self::palette_commands(), query, window, cx);
         let events = cx.subscribe_in(&palette, window, |this, _, event: &PaletteEvent, window, cx| {
             this.on_palette_event(event, window, cx)
         });
@@ -2673,6 +2727,44 @@ while True:
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// With the real basedpyright (FEATHER_REAL_BASEDPYRIGHT): only real
+    /// errors, not its pickiest checks (an unused write() result):
+    /// `cargo test real_basedpyright -- --ignored`.
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    #[ignore]
+    fn real_basedpyright_reports_real_errors_only(cx: &mut TestAppContext) {
+        let Some(server) = std::env::var_os("FEATHER_REAL_BASEDPYRIGHT") else { return };
+        let dir = project("real-basedpyright");
+        let servers = dir.join("servers");
+        std::fs::create_dir_all(servers.join("bin")).unwrap();
+        std::os::unix::fs::symlink(server, servers.join("bin/basedpyright-langserver")).unwrap();
+        let code = "def save(path: str) -> None:\n    with open(path, 'w') as f:\n        f.write('maze')\n\n\ncount: int = 'three'\n";
+        std::fs::write(dir.join("src/maze.py"), code).unwrap();
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.executor().allow_parking();
+        cx.update(|_, cx| cx.set_global(crate::lsp::ServersDir(servers.clone())));
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("src/maze.py"), window, cx)));
+        let editor = cx.update(|_, cx| workspace.read(cx).editor_of_path(&dir.join("src/maze.py"), cx).unwrap());
+        let problems = |cx: &mut VisualTestContext| cx.update(|_, cx| editor.read(cx).problems(cx));
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if !problems(cx).is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        // A little longer, in case more come.
+        for _ in 0..40 {
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        let lines: Vec<usize> = problems(cx).iter().map(|p| p.line).collect();
+        eprintln!("basedpyright: {:?}", problems(cx));
+        assert_eq!(lines, [5], "the str given to an int, nothing about write()");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[cfg(unix)]
     #[gpui_kit::test]
     fn a_file_opened_before_its_server_is_installed_gets_it_after(cx: &mut TestAppContext) {
@@ -2705,6 +2797,119 @@ while True:
         let status = cx.update(|_, cx| crate::lsp::install_status(cx)).unwrap();
         assert_eq!(status, ("clangd test installé".into(), false));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_editor_bubbles_go_when_the_palette_opens(cx: &mut TestAppContext) {
+        let dir = project("bubbles");
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("src/main.c"), window, cx)));
+        let state = cx.update(|_, cx| {
+            workspace.read(cx).editor_of_path(&dir.join("src/main.c"), cx).unwrap().read(cx).state.clone()
+        });
+        cx.update(|_, cx| {
+            state.update(cx, |s, cx| {
+                s.present_diagnostic(Default::default(), cx);
+                let hover = lsp_types::Hover { contents: lsp_types::HoverContents::Array(Vec::new()), range: None };
+                s.present_hover(0..3, hover, cx);
+            })
+        });
+        let shown = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| (state.read(cx).diagnostic_popover().is_some(), state.read(cx).hover_popover().is_some()))
+        };
+        assert_eq!(shown(cx), (true, true));
+        cx.run_until_parked();
+        assert_eq!(focused(&workspace, cx), "editor");
+        cx.simulate_keystrokes("ctrl-shift-p");
+        cx.run_until_parked();
+        assert!(palette_open(&workspace, cx));
+        assert_eq!(shown(cx), (false, false), "not left over the palette");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn tab_takes_the_completion_and_enter_goes_to_the_next_line(cx: &mut TestAppContext) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = project("lsp-tab");
+        let servers = dir.join("servers");
+        std::fs::create_dir_all(servers.join("bin")).unwrap();
+        let fake = servers.join("bin/clangd");
+        std::fs::write(&fake, FAKE_SERVER).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(dir.join("src/main.c"), "int main(void)\n{\n\tft\n}\n").unwrap();
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.executor().allow_parking();
+        cx.update(|_, cx| cx.set_global(crate::lsp::ServersDir(servers.clone())));
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("src/main.c"), window, cx)));
+        let state = cx.update(|_, cx| {
+            workspace.read(cx).editor_of_path(&dir.join("src/main.c"), cx).unwrap().read(cx).state.clone()
+        });
+        let text = |cx: &mut VisualTestContext| cx.update(|_, cx| state.read(cx).text().to_string());
+        let menu_open = |cx: &mut VisualTestContext| cx.update(|_, cx| state.read(cx).completion_menu_state().open);
+        let caret_after = |cx: &mut VisualTestContext, line: u32, character: u32| {
+            cx.update(|window, cx| {
+                let position = gpui_kit::base::input::Position { line, character };
+                state.update(cx, |s, cx| s.set_cursor_position(position, window, cx));
+            });
+        };
+        // Wait for the server (it underlines nothing here: give it time).
+        wait_until(cx, |cx| {
+            cx.update(|_, cx| state.read(cx).lsp().completion_provider.is_some())
+        });
+        for _ in 0..30 {
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+
+        caret_after(cx, 2, 3);
+        cx.simulate_keystrokes("ctrl-space");
+        wait_until(cx, |cx| menu_open(cx));
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+        assert_eq!(text(cx), "int main(void)\n{\n\tft_strlen\n}\n", "tab took the proposal");
+
+        cx.simulate_keystrokes("ctrl-space");
+        wait_until(cx, |cx| menu_open(cx));
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(!menu_open(cx));
+        assert!(text(cx).starts_with("int main(void)\n{\n\tft_strlen\n"), "enter: a new line, no completion");
+        assert_eq!(text(cx).matches("ft_strlen").count(), 1);
+
+        // No menu: tab indents.
+        caret_after(cx, 0, 0);
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+        assert!(text(cx).starts_with("\tint main"), "{:?}", text(cx));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_file_alone_lists_only_itself_and_add_brings_a_folder(cx: &mut TestAppContext) {
+        let dir = project("alone");
+        let other = project("alone-added");
+        std::fs::write(other.join("src/extra.c"), "int extra;\n").unwrap();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            init(cx);
+        });
+        let file = dir.join("src/main.c");
+        let (workspace, cx) = cx.add_window_view(|window, cx| Workspace::new(Some(file.clone()), false, window, cx));
+        cx.run_until_parked();
+        let roots = |cx: &mut VisualTestContext| cx.update(|_, cx| workspace.read(cx).explorer.read(cx).roots().to_vec());
+        assert_eq!(roots(cx), [file.canonicalize().unwrap()], "not the whole folder");
+
+        cx.update(|_, cx| workspace.update(cx, |w, cx| w.add_folder(other.clone(), cx)));
+        assert_eq!(roots(cx).len(), 2);
+        // ctrl-p looks in both.
+        cx.simulate_keystrokes("ctrl-p");
+        cx.simulate_input("extra");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(focused_file(&workspace, cx).as_deref(), Some("extra.c"));
+        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(other).unwrap();
     }
 
     #[gpui_kit::test]

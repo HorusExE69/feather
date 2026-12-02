@@ -78,6 +78,31 @@ pub struct Palette {
 }
 
 /// Every file of the project, hidden files and build folders left out.
+/// The files of the roots. With several, each path starts with its root's
+/// name, so that two src/main.c can be told apart.
+fn index_roots(roots: &[PathBuf]) -> Vec<FileEntry> {
+    let several = roots.len() > 1;
+    let mut files = Vec::new();
+    for root in roots {
+        let prefix = if several {
+            root.file_name().map(|n| format!("{}/", n.to_string_lossy())).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        if root.is_file() {
+            let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            files.push(FileEntry { path: root.clone(), relative: name, name_start: 0 });
+            continue;
+        }
+        for mut file in index_files(root) {
+            file.relative.insert_str(0, &prefix);
+            file.name_start += prefix.len();
+            files.push(file);
+        }
+    }
+    files
+}
+
 fn index_files(root: &Path) -> Vec<FileEntry> {
     let mut files = Vec::new();
     let mut stack = vec![root.to_path_buf()];
@@ -111,14 +136,15 @@ fn index_files(root: &Path) -> Vec<FileEntry> {
 impl Palette {
     /// `query` starts the palette in a mode: "" for files, ">" for commands,
     /// ":" for go to line.
+    /// `roots`: what the file list shows (folders, or a file opened alone).
     pub fn new(
-        root: &Path,
+        roots: &[PathBuf],
         commands: Vec<PaletteCommand>,
         query: &str,
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
-        let files = index_files(root);
+        let files = index_roots(roots);
         cx.new(|cx| {
             let state = cx.new(|cx| CommandState::new(window, cx));
             if !query.is_empty() {

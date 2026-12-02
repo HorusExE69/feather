@@ -15,6 +15,8 @@ pub struct ServerSpec {
     pub triggers: &'static [char],
     /// How Feather installs it.
     pub recipe: Recipe,
+    /// Its settings (JSON), given when it asks for its configuration.
+    pub settings: &'static str,
     /// What installing it downloads (and takes), roughly.
     pub size: &'static str,
 }
@@ -30,6 +32,7 @@ pub const SERVERS: &[ServerSpec] = &[
         languages: &["c", "cpp"],
         triggers: &['.', '>', ':', '"', '<', '/'],
         recipe: Recipe::GitHub { repo: "clangd/clangd", prefix: "clangd-", program: "clangd" },
+        settings: "{}",
         // Measured with clangd 23.1.0: a 118 MB archive, 225 MB unpacked.
         size: "120 Mo, 225 Mo installé",
     },
@@ -41,6 +44,11 @@ pub const SERVERS: &[ServerSpec] = &[
         triggers: &['.'],
         // From PyPI, which brings its own Node (the 42 machines' is too old).
         recipe: Recipe::Pip { package: "basedpyright" },
+        // basedpyright's own default (\"recommended\") reports an unused
+        // file.write() result or two strings side by side; \"standard\" is
+        // pyright's usual level, close to mypy's. A pyrightconfig.json or a
+        // [tool.basedpyright] of the project still wins.
+        settings: r#"{ "basedpyright": { "analysis": { "typeCheckingMode": "standard" } } }"#,
         size: "≈ 50 Mo",
     },
     ServerSpec {
@@ -50,6 +58,7 @@ pub const SERVERS: &[ServerSpec] = &[
         languages: &["bash"],
         triggers: &['$', '-'],
         recipe: Recipe::Npm { package: "bash-language-server" },
+        settings: "{}",
         size: "≈ 10 Mo",
     },
 ];

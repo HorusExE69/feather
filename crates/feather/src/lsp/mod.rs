@@ -331,7 +331,8 @@ impl Server {
             this.status = Status::Failed(format!("{} : pas d'entrée/sortie", spec.name));
             return this;
         };
-        let (rpc, mut incoming) = Rpc::start(stdout, stdin);
+        let settings = serde_json::from_str(spec.settings).unwrap_or(serde_json::Value::Null);
+        let (rpc, mut incoming) = Rpc::start(stdout, stdin, settings.clone());
         this.child = Some(child);
         this.rpc = Some(rpc.clone());
         let initializing = initialize(rpc, spec, root.to_path_buf());
@@ -567,6 +568,9 @@ async fn initialize(rpc: Arc<Rpc>, spec: &'static ServerSpec, root: PathBuf) -> 
     };
     let result = rpc.request::<request::Initialize>(params).await?;
     rpc.notify::<notification::Initialized>(lsp_types::InitializedParams {})?;
+    // Also pushed, for servers that do not ask.
+    let settings: serde_json::Value = serde_json::from_str(spec.settings).unwrap_or_default();
+    rpc.notify::<notification::DidChangeConfiguration>(lsp_types::DidChangeConfigurationParams { settings })?;
     let utf16 = result.capabilities.position_encoding.as_ref() != Some(&PositionEncodingKind::UTF32);
     Ok((result.capabilities, utf16))
 }

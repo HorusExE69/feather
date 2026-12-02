@@ -12,6 +12,8 @@ pub struct Args {
     pub preset: Option<String>,
     /// A new window even when the folder already has one.
     pub new_window: bool,
+    /// The folder goes into the running Feather's last window instead.
+    pub add: bool,
 }
 
 /// What to do: open a window, or print something and exit with a code.
@@ -40,6 +42,7 @@ pub fn parse(args: impl IntoIterator<Item = String>, presets: &[String]) -> Cli 
             "--help" | "-h" => return Cli::Exit { text: usage(presets), code: 0 },
             "--bench" => parsed.bench = true,
             "--new-window" | "-n" => parsed.new_window = true,
+            "--add" | "-a" => parsed.add = true,
             _ => {
                 let name = arg.trim_start_matches('-');
                 if !arg.starts_with("--") || !presets.iter().any(|p| p == name) {
@@ -60,7 +63,7 @@ pub fn parse(args: impl IntoIterator<Item = String>, presets: &[String]) -> Cli 
 
 fn usage(presets: &[String]) -> String {
     let mut text = String::from(
-        "Usage : feather [--PRESET] [-n] [DOSSIER | FICHIER]\n\
+        "Usage : feather [--PRESET] [-n | -a] [DOSSIER | FICHIER]\n\
          \n\
          Sans chemin, Feather ouvre le dossier courant. Si Feather tourne déjà,\n\
          il y ouvre le chemin (la fenêtre du dossier passe au premier plan).\n\
@@ -69,6 +72,8 @@ fn usage(presets: &[String]) -> String {
            --PRESET     les réglages du preset presets/PRESET.toml, par-dessus settings.toml\n  \
            -n, --new-window\n               \
                         une nouvelle fenêtre, même si ce dossier est déjà ouvert\n  \
+           -a, --add    ajoute le dossier à la dernière fenêtre de Feather (liste de\n               \
+                        fichiers et ctrl-p), au lieu d'une fenêtre à lui\n  \
            --bench      mesure les performances (voir docs/DESIGN.md)\n  \
            --version    affiche la version\n  \
            --help       affiche cette aide\n",
@@ -115,6 +120,13 @@ mod tests {
     fn dash_n_forces_a_new_window() {
         for flag in ["-n", "--new-window"] {
             assert_eq!(run(&[flag, "."]), Cli::Run(Args { path: Some(".".into()), new_window: true, ..Args::default() }));
+        }
+    }
+
+    #[test]
+    fn dash_a_adds_the_folder_to_the_window() {
+        for flag in ["-a", "--add"] {
+            assert_eq!(run(&[flag, "tests"]), Cli::Run(Args { path: Some("tests".into()), add: true, ..Args::default() }));
         }
     }
 

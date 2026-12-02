@@ -32,7 +32,7 @@ fn main() {
 
     let config_dir = config::config_dir();
     let presets = config::list_presets(&config_dir);
-    let cli::Args { path, bench, preset, new_window } = match cli::parse(std::env::args().skip(1), &presets) {
+    let cli::Args { path, bench, preset, new_window, add } = match cli::parse(std::env::args().skip(1), &presets) {
         cli::Cli::Run(args) => args,
         cli::Cli::Exit { text, code } => {
             if code == 0 {
@@ -49,7 +49,7 @@ fn main() {
     let socket = if bench { None } else { instance::socket_path(&config_dir, preset.as_deref()) };
     if let Some(socket) = &socket {
         let target = path.clone().unwrap_or_else(|| PathBuf::from("."));
-        let request = instance::Request { path: std::path::absolute(&target).unwrap_or(target), new_window };
+        let request = instance::Request { path: std::path::absolute(&target).unwrap_or(target), new_window, add };
         if instance::forward(socket, &request) {
             return;
         }
@@ -156,6 +156,17 @@ fn open_request(request: instance::Request, cx: &mut App) {
     let windows = cx.global::<OpenWindows>().0.clone();
     let projects: Vec<(usize, PathBuf)> =
         windows.iter().enumerate().map(|(ix, (_, workspace))| (ix, workspace.read(cx).project_root())).collect();
+    if request.add && request.path.is_dir() {
+        // The window last in front gets the folder.
+        let last = windows.iter().max_by_key(|(_, workspace)| workspace.read(cx).last_active).cloned();
+        if let Some((window, workspace)) = last {
+            let _ = window.update(cx, |_, window, cx| {
+                window.activate_window();
+                workspace.update(cx, |w, cx| w.add_folder(request.path.clone(), cx));
+            });
+            return;
+        }
+    }
     if request.new_window {
         // A second window on a folder already open starts empty and saves
         // no session: the first window's stays as it is.

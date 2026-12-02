@@ -22,6 +22,8 @@ pub struct Session {
     pub active: Option<PathBuf>,
     pub terminal: Option<PanelPlace>,
     pub explorer: Option<PanelPlace>,
+    /// Folders added to the window (feather --add).
+    pub folders: Vec<PathBuf>,
 }
 
 /// The code areas: tabs, or areas side by side (`vertical`: one above the
@@ -229,6 +231,7 @@ mod tests {
             active: Some("/home/me/libft/ft_strlen.c".into()),
             terminal: Some(PanelPlace { at: DockPlacement::Bottom, open: true, size: Some(240.) }),
             explorer: None,
+            folders: vec!["/home/me/libft-tests".into()],
         };
         let mut last = String::new();
         assert!(save_to(&dir, &session, &mut last).unwrap());

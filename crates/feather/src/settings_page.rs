@@ -154,6 +154,18 @@ fn editor_page() -> SettingPage {
         },
         |value: SharedString, cx| set(&["tabs", "mode"], toml_edit::value(value.as_ref()), cx),
     );
+    let accept = SettingField::dropdown(
+        vec![("tab".into(), "Tab".into()), ("enter".into(), "Entrée".into()), ("both".into(), "Tab ou Entrée".into())],
+        |cx| {
+            match settings(cx).editor.accept_completion {
+                config::AcceptCompletion::Tab => "tab",
+                config::AcceptCompletion::Enter => "enter",
+                config::AcceptCompletion::Both => "both",
+            }
+            .into()
+        },
+        |value: SharedString, cx| set(&["editor", "accept_completion"], toml_edit::value(value.as_ref()), cx),
+    );
     SettingPage::new("Éditeur").group(
         SettingGroup::new()
             .item(SettingItem::new("Onglets", tabs).description(
@@ -162,7 +174,10 @@ fn editor_page() -> SettingPage {
             .item(SettingItem::new("Police", font_family(&["editor", "font_family"], |s| &s.editor.font_family)))
             .item(SettingItem::new("Taille", size))
             .item(SettingItem::new("Sauvegarde automatique", autosave).description("Enregistre tout seul après la dernière frappe."))
-            .item(SettingItem::new("Délai de sauvegarde (ms)", delay)),
+            .item(SettingItem::new("Délai de sauvegarde (ms)", delay))
+            .item(SettingItem::new("Prendre la complétion", accept).description(
+                "Tab : Entrée va à la ligne. La touche de Tab se change dans Raccourcis (« Prendre la complétion »).",
+            )),
     )
 }
 

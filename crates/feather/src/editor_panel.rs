@@ -36,6 +36,8 @@ actions!(
         SelectNextOccurrence,
         NextProblem,
         PreviousProblem,
+        AcceptCompletion,
+        EnterKey,
     ]
 );
 
@@ -57,6 +59,11 @@ pub fn init(cx: &mut App) {
         // on a name also goes to its definition).
         KeyBinding::new("ctrl-space", ShowCompletions, editor),
         KeyBinding::new("f12", GoToDefinition, editor),
+        // Completion: Tab takes the proposal ([editor] accept_completion).
+        // At the input's own depth, so as to come before its Tab (indent)
+        // and Enter, which they fall back to.
+        KeyBinding::new("tab", AcceptCompletion, Some("EditorPanel > Input")),
+        KeyBinding::new("enter", EnterKey, Some("EditorPanel > Input")),
         KeyBinding::new("f8", NextProblem, editor),
         KeyBinding::new("shift-f8", PreviousProblem, editor),
     ]);
@@ -485,6 +492,27 @@ impl Render for EditorPanel {
             }))
             .on_action(cx.listener(|this, _: &SelectNextOccurrence, _, cx| {
                 this.select(edit::next_occurrence, true, cx)
+            }))
+            .on_action(cx.listener(|this, _: &AcceptCompletion, window, cx| {
+                use crate::config::AcceptCompletion as Key;
+                let open = this.state.read(cx).completion_menu_state().open;
+                if open && cx.global::<Settings>().editor.accept_completion != Key::Enter {
+                    let enter = gpui_kit::component::input::Enter { secondary: false, shift: false };
+                    this.state.update(cx, |s, cx| s.route_overlay_action(Box::new(enter), window, cx));
+                    // Taken: not indented as well.
+                    cx.stop_propagation();
+                } else {
+                    // Tab as usual: indent.
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &EnterKey, _, cx| {
+                use crate::config::AcceptCompletion as Key;
+                if cx.global::<Settings>().editor.accept_completion == Key::Tab {
+                    // Enter goes to the next line, the menu closes.
+                    this.state.update(cx, |s, cx| s.dismiss_completion_overlay(cx));
+                }
+                cx.propagate();
             }))
             .on_action(cx.listener(|this, _: &NextProblem, window, cx| this.jump_to_problem(true, window, cx)))
             .on_action(cx.listener(|this, _: &PreviousProblem, window, cx| this.jump_to_problem(false, window, cx)))

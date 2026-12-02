@@ -37,9 +37,12 @@ pub struct Rpc {
 impl Rpc {
     /// Starts reading `reader` on a thread of its own; `writer` takes what
     /// is sent.
+    /// `settings` answer the server's `workspace/configuration` requests
+    /// (by section, like `basedpyright.analysis`).
     pub fn start(
         reader: impl Read + Send + 'static,
         writer: impl Write + Send + 'static,
+        settings: Value,
     ) -> (Arc<Rpc>, mpsc::UnboundedReceiver<Incoming>) {
         let writer: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(Box::new(writer)));
         let pending: Pending = Arc::default();
@@ -50,7 +53,7 @@ impl Rpc {
             .spawn(move || {
                 let mut reader = BufReader::new(reader);
                 while let Ok(Some(message)) = read_message(&mut reader) {
-                    dispatch(message, &pending, &writer, &incoming);
+                    dispatch(message, &pending, &writer, &incoming, &settings);
                 }
                 // Whoever still waits gets an error rather than waiting forever.
                 for (_, waiting) in pending.lock().unwrap().drain() {
@@ -98,6 +101,7 @@ fn dispatch(
     pending: &Pending,
     writer: &Mutex<Box<dyn Write + Send>>,
     incoming: &mpsc::UnboundedSender<Incoming>,
+    settings: &Value,
 ) {
     let method = message.get("method").and_then(Value::as_str).map(str::to_string);
     let id = message.get("id").cloned();
@@ -118,7 +122,7 @@ fn dispatch(
         // A request from the server: answered at once.
         (Some(method), Some(id)) => {
             let params = message.get("params").cloned().unwrap_or(Value::Null);
-            let reply = match answer_server_request(&method, &params) {
+            let reply = match answer_server_request(&method, &params, settings) {
                 Some(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
                 None => json!({
                     "jsonrpc": "2.0",
@@ -136,14 +140,26 @@ fn dispatch(
     }
 }
 
-/// What Feather answers to a server's own requests: no particular setting,
-/// progress and new capabilities accepted.
-fn answer_server_request(method: &str, params: &Value) -> Option<Value> {
+/// What Feather answers to a server's own requests: its settings, progress
+/// and new capabilities accepted.
+fn answer_server_request(method: &str, params: &Value, settings: &Value) -> Option<Value> {
     match method {
-        // One (empty) answer per item asked.
+        // One answer per item asked: the settings under its section.
         "workspace/configuration" => {
-            let items = params.get("items").and_then(Value::as_array).map_or(0, Vec::len);
-            Some(Value::Array(vec![Value::Null; items]))
+            let items = params.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+            Some(Value::Array(
+                items
+                    .iter()
+                    .map(|item| match item.get("section").and_then(Value::as_str) {
+                        Some(section) => section
+                            .split('.')
+                            .try_fold(settings, |value, key| value.get(key))
+                            .cloned()
+                            .unwrap_or(Value::Null),
+                        None => settings.clone(),
+                    })
+                    .collect(),
+            ))
         }
         "window/workDoneProgress/create" | "client/registerCapability" | "client/unregisterCapability" => {
             Some(Value::Null)
@@ -208,7 +224,8 @@ mod tests {
     fn requests_get_their_answers_and_notifications_arrive() {
         let (from_server, server_out) = std::io::pipe().unwrap();
         let (server_in, to_server) = std::io::pipe().unwrap();
-        let (rpc, mut incoming) = Rpc::start(from_server, to_server);
+        let settings = json!({ "tool": { "level": "standard" } });
+        let (rpc, mut incoming) = Rpc::start(from_server, to_server, settings);
         let server = std::thread::spawn(move || {
             let mut input = BufReader::new(server_in);
             let mut output = server_out;
@@ -216,11 +233,11 @@ mod tests {
             assert_eq!(request["method"], "shutdown");
             // Before answering: a request of its own, then a notification.
             write_message(&mut output, &json!({ "jsonrpc": "2.0", "id": "c1", "method": "workspace/configuration",
-                "params": { "items": [{}, {}] } }))
+                "params": { "items": [{ "section": "tool.level" }, { "section": "other" }] } }))
             .unwrap();
             let reply = read_message(&mut input).unwrap().unwrap();
             assert_eq!(reply["id"], "c1");
-            assert_eq!(reply["result"], json!([null, null]));
+            assert_eq!(reply["result"], json!(["standard", null]), "each section's settings");
             write_message(&mut output, &json!({ "jsonrpc": "2.0", "method": "window/logMessage",
                 "params": { "type": 3, "message": "hello" } }))
             .unwrap();

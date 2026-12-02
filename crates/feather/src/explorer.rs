@@ -47,7 +47,9 @@ struct Row {
 
 pub struct ExplorerPanel {
     focus_handle: FocusHandle,
-    root: PathBuf,
+    /// What it lists: one folder (its content), a file opened alone (just
+    /// it), or several (feather --add): each one at the top, folders open.
+    roots: Vec<PathBuf>,
     expanded: HashSet<PathBuf>,
     rows: Vec<Row>,
     selected: usize,
@@ -112,7 +114,7 @@ impl ExplorerPanel {
         cx.new(|cx| {
             let mut this = Self {
                 focus_handle: cx.focus_handle(),
-                root,
+                roots: vec![root],
                 expanded: HashSet::new(),
                 rows: Vec::new(),
                 selected: 0,
@@ -127,8 +129,20 @@ impl ExplorerPanel {
     fn rebuild(&mut self) {
         let selected_path = self.rows.get(self.selected).map(|r| r.path.clone());
         self.rows.clear();
-        let root = self.root.clone();
-        self.push_children(&root, 0);
+        let roots = self.roots.clone();
+        match roots.as_slice() {
+            [folder] if folder.is_dir() => self.push_children(folder, 0),
+            _ => {
+                for root in roots {
+                    let name = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    let is_dir = root.is_dir();
+                    self.rows.push(Row { path: root.clone(), name: name.into(), depth: 0, is_dir });
+                    if is_dir && self.expanded.contains(&root) {
+                        self.push_children(&root, 1);
+                    }
+                }
+            }
+        }
         if let Some(path) = selected_path {
             if let Some(ix) = self.rows.iter().position(|r| r.path == path) {
                 self.selected = ix;
@@ -148,12 +162,43 @@ impl ExplorerPanel {
         }
     }
 
+    /// What it lists.
+    pub fn roots(&self) -> &[PathBuf] {
+        &self.roots
+    }
+
+    /// Lists only this one file (a file opened alone).
+    pub fn show_only(&mut self, file: PathBuf, cx: &mut Context<Self>) {
+        self.roots = vec![file];
+        self.rebuild();
+        cx.notify();
+    }
+
+    /// One more folder, at the top level and open (feather --add).
+    pub fn add_root(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self.roots.contains(&path) {
+            return;
+        }
+        // The folder listed so far becomes a top-level entry, open.
+        if let [only] = self.roots.as_slice() {
+            if only.is_dir() {
+                self.expanded.insert(only.clone());
+            }
+        }
+        self.expanded.insert(path.clone());
+        self.roots.push(path);
+        self.rebuild();
+        cx.notify();
+    }
+
     /// Highlights the file shown in the editor, expanding its folders.
     pub fn set_active_file(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
         if let Some(path) = &path {
             let mut dir = path.parent();
             while let Some(d) = dir {
-                if !d.starts_with(&self.root) || d == self.root {
+                let inside = self.roots.iter().any(|r| d.starts_with(r));
+                let top = self.roots.len() == 1 && self.roots[0] == d;
+                if !inside || top {
                     break;
                 }
                 self.expanded.insert(d.to_path_buf());
