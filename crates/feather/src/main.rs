@@ -10,6 +10,7 @@ mod config;
 mod edit;
 mod editor_panel;
 mod explorer;
+mod extensions;
 mod fuzzy;
 mod instance;
 mod lsp;

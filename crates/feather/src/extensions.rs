@@ -1,0 +1,537 @@
+//! Extensions, in Lua: commands (in the palette, with a shortcut), hooks on
+//! events (a file saved, opened) and themes.
+//!
+//! An extension is `extensions/<name>/init.lua` in the config folder (its
+//! `themes/*.toml` come with it) or a single `extensions/<name>.lua`; a few
+//! come built into Feather (the Verdant theme, the 42 tools). Each runs in
+//! its own Lua, reloaded when its files are saved.
+//!
+//! API version 1, the global `feather`:
+//!
+//! ```lua
+//! feather.api                            -- 1
+//! feather.extension { description = "…" }
+//! feather.command {
+//!   id = "hello.say", title = "Dire bonjour", key = "ctrl-alt-b",
+//!   run = function(ctx) ctx:notify("Bonjour " .. (ctx.path or "")) end,
+//! }
+//! feather.on("save", function(ctx) … end)   -- also "open"
+//! ```
+//!
+//! A command or hook gets a context: `ctx.path`, `ctx.language`, `ctx.text`,
+//! `ctx.line` and `ctx.column` (from 1), and methods that ask Feather to do
+//! something once the function has returned: `ctx:set_text(s)`,
+//! `ctx:insert(s)` (at the cursor), `ctx:notify(s)` (status bar),
+//! `ctx:open(path, line)`, and `ctx:run { "prog", "arg", cwd = …,
+//! done = function(ctx, result) … end }`, which runs a program in the
+//! background (result.code, result.stdout, result.stderr).
+
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+use mlua::{Function, HookTriggers, Lua, RegistryKey, Table, VmState};
+
+pub const API_VERSION: u32 = 1;
+
+/// How long an extension's function may run before it is stopped (an
+/// endless loop would freeze Feather).
+const TIME_LIMIT: Duration = Duration::from_secs(2);
+
+/// Extensions that come with Feather: name, Lua source, themes.
+pub const BUILT_IN: &[(&str, &str, &[(&str, &str)])] = &[(
+    "verdant",
+    r#"feather.extension { description = "Le thème Verdant : menthe, sakura, lavande et pêche sur un fond prune." }"#,
+    &[("verdant.toml", include_str!("../themes/verdant.toml"))],
+)];
+
+/// Where an extension comes from.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Origin {
+    BuiltIn,
+    /// Its folder or file in the config folder.
+    User(PathBuf),
+}
+
+#[derive(Debug, Clone)]
+pub struct CommandInfo {
+    pub id: String,
+    pub title: String,
+    pub key: Option<String>,
+}
+
+/// What one extension is, as the interface shows it.
+#[derive(Debug, Clone)]
+pub struct Info {
+    pub name: String,
+    pub origin: Origin,
+    pub description: String,
+    pub enabled: bool,
+    pub error: Option<String>,
+    pub commands: Vec<CommandInfo>,
+    /// Its themes' files (TOML text).
+    pub themes: Vec<String>,
+}
+
+/// Something an extension asked for, applied by Feather afterwards.
+#[derive(Debug)]
+pub enum Action {
+    SetText(String),
+    Insert(String),
+    Notify(String),
+    Open(PathBuf, Option<usize>),
+    Run(RunRequest),
+}
+
+#[derive(Debug)]
+pub struct RunRequest {
+    pub extension: String,
+    pub program: String,
+    pub args: Vec<String>,
+    pub cwd: Option<PathBuf>,
+    /// The `done` function, kept in the extension's Lua.
+    pub done: Option<Rc<RegistryKey>>,
+}
+
+/// What a command or hook gets to know.
+#[derive(Debug, Clone, Default)]
+pub struct Context {
+    pub path: Option<PathBuf>,
+    pub language: String,
+    pub text: String,
+    pub line: usize,
+    pub column: usize,
+}
+
+/// A finished program, for a `done` function.
+#[derive(Debug, Clone)]
+pub struct RunResult {
+    pub code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+struct Loaded {
+    info: Info,
+    lua: Option<Lua>,
+    commands: HashMap<String, RegistryKey>,
+    hooks: HashMap<String, Vec<RegistryKey>>,
+}
+
+/// Every extension, loaded or not.
+#[derive(Default)]
+pub struct Extensions {
+    loaded: Vec<Loaded>,
+    /// The names turned off when they were loaded.
+    disabled: Vec<String>,
+}
+
+impl gpui_kit::Global for Extensions {}
+
+impl Extensions {
+    /// Loads the built-in extensions and those of `dir` (the config folder's
+    /// `extensions/`); `disabled` are listed but not run. An extension of
+    /// the folder replaces a built-in one of the same name.
+    pub fn load(dir: Option<&Path>, disabled: &[String]) -> Self {
+        let mut sources: Vec<(String, Origin, String, Vec<String>)> = BUILT_IN
+            .iter()
+            .map(|(name, lua, themes)| {
+                (name.to_string(), Origin::BuiltIn, lua.to_string(), themes.iter().map(|(_, t)| t.to_string()).collect())
+            })
+            .collect();
+        for (name, path, source, themes) in dir.map(read_user_extensions).unwrap_or_default() {
+            sources.retain(|(n, ..)| *n != name);
+            sources.push((name, Origin::User(path), source, themes));
+        }
+        sources.sort_by(|a, b| a.0.cmp(&b.0));
+        let loaded = sources
+            .into_iter()
+            .map(|(name, origin, source, themes)| {
+                let enabled = !disabled.contains(&name);
+                let info = Info {
+                    name: name.clone(),
+                    origin,
+                    description: String::new(),
+                    enabled,
+                    error: None,
+                    commands: Vec::new(),
+                    themes,
+                };
+                let mut loaded = Loaded { info, lua: None, commands: HashMap::new(), hooks: HashMap::new() };
+                if enabled {
+                    if let Err(e) = loaded.start(&source) {
+                        loaded.info.error = Some(e);
+                    }
+                }
+                loaded
+            })
+            .collect();
+        Self { loaded, disabled: disabled.to_vec() }
+    }
+
+    pub fn disabled(&self) -> &[String] {
+        &self.disabled
+    }
+
+    pub fn infos(&self) -> impl Iterator<Item = &Info> {
+        self.loaded.iter().map(|l| &l.info)
+    }
+
+    /// The first extension that failed, for the status bar.
+    pub fn first_error(&self) -> Option<String> {
+        self.loaded.iter().find_map(|l| l.info.error.as_ref().map(|e| format!("extension {} : {e}", l.info.name)))
+    }
+
+    /// The themes of the enabled extensions.
+    pub fn themes(&self) -> Vec<String> {
+        self.loaded.iter().filter(|l| l.info.enabled).flat_map(|l| l.info.themes.clone()).collect()
+    }
+
+    /// Every enabled command.
+    pub fn commands(&self) -> Vec<CommandInfo> {
+        self.loaded.iter().filter(|l| l.info.enabled).flat_map(|l| l.info.commands.clone()).collect()
+    }
+
+    /// Runs a command; what it asked for comes back.
+    pub fn run_command(&mut self, id: &str, context: &Context) -> Result<Vec<Action>, String> {
+        let loaded = self.loaded.iter_mut().find(|l| l.commands.contains_key(id)).ok_or("commande inconnue")?;
+        let name = loaded.info.name.clone();
+        let result = loaded.call(&loaded.commands[id], context, None);
+        result.map_err(|e| format!("{name} : {e}"))
+    }
+
+    /// Runs every hook of `event`; errors are kept per extension.
+    pub fn fire(&mut self, event: &str, context: &Context) -> Vec<Action> {
+        let mut actions = Vec::new();
+        for loaded in &mut self.loaded {
+            let Some(hooks) = loaded.hooks.get(event) else { continue };
+            for hook in hooks {
+                match loaded.call(hook, context, None) {
+                    Ok(mut more) => actions.append(&mut more),
+                    Err(e) => loaded.info.error = Some(e),
+                }
+            }
+        }
+        actions
+    }
+
+    /// A program started by `ctx:run` finished: its `done` function runs.
+    pub fn finish_run(&mut self, request: &RunRequest, result: RunResult, context: &Context) -> Vec<Action> {
+        let Some(done) = &request.done else { return Vec::new() };
+        let Some(loaded) = self.loaded.iter_mut().find(|l| l.info.name == request.extension) else { return Vec::new() };
+        match loaded.call(done, context, Some(result)) {
+            Ok(actions) => actions,
+            Err(e) => {
+                loaded.info.error = Some(e);
+                Vec::new()
+            }
+        }
+    }
+}
+
+impl Loaded {
+    fn start(&mut self, source: &str) -> Result<(), String> {
+        let lua = Lua::new();
+        let registered: Rc<RefCell<Registered>> = Rc::default();
+        install_api(&lua, &registered).map_err(|e| e.to_string())?;
+        guard(&lua);
+        lua.load(source).set_name(self.info.name.as_str()).exec().map_err(|e| short(&e))?;
+        let registered = std::mem::take(&mut *registered.borrow_mut());
+        self.info.description = registered.description;
+        for (info, run) in registered.commands {
+            self.commands.insert(info.id.clone(), run);
+            self.info.commands.push(info);
+        }
+        self.hooks = registered.hooks;
+        self.lua = Some(lua);
+        Ok(())
+    }
+
+    /// Calls one of the extension's functions with a fresh context.
+    fn call(&self, key: &RegistryKey, context: &Context, result: Option<RunResult>) -> Result<Vec<Action>, String> {
+        let lua = self.lua.as_ref().ok_or("extension non chargée")?;
+        let actions: Rc<RefCell<Vec<Action>>> = Rc::default();
+        let run = || -> mlua::Result<()> {
+            let function: Function = lua.registry_value(key)?;
+            let ctx = context_table(lua, context, &actions, &self.info.name)?;
+            START.with(|s| s.set(Some(Instant::now())));
+            match result {
+                Some(r) => {
+                    let table = lua.create_table()?;
+                    table.set("code", r.code)?;
+                    table.set("stdout", r.stdout)?;
+                    table.set("stderr", r.stderr)?;
+                    function.call::<()>((ctx, table))
+                }
+                None => function.call::<()>(ctx),
+            }
+        };
+        let outcome = run();
+        START.with(|s| s.set(None));
+        outcome.map_err(|e| short(&e))?;
+        Ok(std::mem::take(&mut *actions.borrow_mut()))
+    }
+}
+
+/// What an extension declared while it loaded.
+#[derive(Default)]
+struct Registered {
+    description: String,
+    commands: Vec<(CommandInfo, RegistryKey)>,
+    hooks: HashMap<String, Vec<RegistryKey>>,
+}
+
+fn install_api(lua: &Lua, registered: &Rc<RefCell<Registered>>) -> mlua::Result<()> {
+    let feather = lua.create_table()?;
+    feather.set("api", API_VERSION)?;
+    let r = registered.clone();
+    feather.set(
+        "extension",
+        lua.create_function(move |_, spec: Table| {
+            r.borrow_mut().description = spec.get::<Option<String>>("description")?.unwrap_or_default();
+            Ok(())
+        })?,
+    )?;
+    let r = registered.clone();
+    feather.set(
+        "command",
+        lua.create_function(move |lua, spec: Table| {
+            let id: String = spec.get("id").map_err(|_| mlua::Error::runtime("feather.command : il faut un id"))?;
+            let title: String = spec.get::<Option<String>>("title")?.unwrap_or_else(|| id.clone());
+            let key: Option<String> = spec.get("key")?;
+            let run: Function = spec.get("run").map_err(|_| mlua::Error::runtime("feather.command : il faut run"))?;
+            r.borrow_mut().commands.push((CommandInfo { id, title, key }, lua.create_registry_value(run)?));
+            Ok(())
+        })?,
+    )?;
+    let r = registered.clone();
+    feather.set(
+        "on",
+        lua.create_function(move |lua, (event, run): (String, Function)| {
+            if !matches!(event.as_str(), "save" | "open") {
+                return Err(mlua::Error::runtime(format!("feather.on : événement inconnu « {event} » (save, open)")));
+            }
+            r.borrow_mut().hooks.entry(event).or_default().push(lua.create_registry_value(run)?);
+            Ok(())
+        })?,
+    )?;
+    lua.globals().set("feather", feather)
+}
+
+thread_local! {
+    /// When the extension function now running started.
+    static START: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// Stops a function that runs too long.
+fn guard(lua: &Lua) {
+    let _ = lua.set_hook(HookTriggers::new().every_nth_instruction(10_000), |_, _| {
+        let too_long = START.with(|s| s.get()).is_some_and(|start| start.elapsed() > TIME_LIMIT);
+        if too_long {
+            Err(mlua::Error::runtime("arrêtée : plus de 2 secondes (boucle sans fin ?)"))
+        } else {
+            Ok(VmState::Continue)
+        }
+    });
+}
+
+/// The `ctx` a function gets: what is known, and methods that record actions.
+fn context_table(lua: &Lua, context: &Context, actions: &Rc<RefCell<Vec<Action>>>, extension: &str) -> mlua::Result<Table> {
+    let ctx = lua.create_table()?;
+    ctx.set("path", context.path.as_ref().map(|p| p.to_string_lossy().into_owned()))?;
+    ctx.set("language", context.language.clone())?;
+    ctx.set("text", context.text.clone())?;
+    ctx.set("line", context.line)?;
+    ctx.set("column", context.column)?;
+    let record = |make: fn(String) -> Action| {
+        let actions = actions.clone();
+        lua.create_function(move |_, (_, text): (Table, String)| {
+            actions.borrow_mut().push(make(text));
+            Ok(())
+        })
+    };
+    ctx.set("set_text", record(Action::SetText)?)?;
+    ctx.set("insert", record(Action::Insert)?)?;
+    ctx.set("notify", record(Action::Notify)?)?;
+    let a = actions.clone();
+    ctx.set(
+        "open",
+        lua.create_function(move |_, (_, path, line): (Table, String, Option<usize>)| {
+            a.borrow_mut().push(Action::Open(PathBuf::from(path), line));
+            Ok(())
+        })?,
+    )?;
+    let a = actions.clone();
+    let extension = extension.to_string();
+    ctx.set(
+        "run",
+        lua.create_function(move |lua, (_, spec): (Table, Table)| {
+            let mut words: Vec<String> = Vec::new();
+            for value in spec.sequence_values::<String>() {
+                words.push(value?);
+            }
+            let Some(program) = words.first().cloned() else {
+                return Err(mlua::Error::runtime("ctx:run : il faut un programme"));
+            };
+            let cwd: Option<String> = spec.get("cwd")?;
+            let done: Option<Function> = spec.get("done")?;
+            let done = done.map(|f| lua.create_registry_value(f)).transpose()?.map(Rc::new);
+            a.borrow_mut().push(Action::Run(RunRequest {
+                extension: extension.clone(),
+                program,
+                args: words[1..].to_vec(),
+                cwd: cwd.map(PathBuf::from),
+                done,
+            }));
+            Ok(())
+        })?,
+    )?;
+    Ok(ctx)
+}
+
+/// The extensions of the config folder: (name, where, Lua source, themes).
+fn read_user_extensions(dir: &Path) -> Vec<(String, PathBuf, String, Vec<String>)> {
+    let mut found = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else { return found };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(stem) = path.file_stem().map(|s| s.to_string_lossy().into_owned()) else { continue };
+        if path.is_dir() {
+            let Ok(source) = std::fs::read_to_string(path.join("init.lua")) else { continue };
+            let themes = std::fs::read_dir(path.join("themes"))
+                .map(|rd| {
+                    let mut files: Vec<PathBuf> =
+                        rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "toml")).collect();
+                    files.sort();
+                    files.iter().filter_map(|f| std::fs::read_to_string(f).ok()).collect()
+                })
+                .unwrap_or_default();
+            found.push((stem, path, source, themes));
+        } else if path.extension().is_some_and(|x| x == "lua") {
+            if let Ok(source) = std::fs::read_to_string(&path) {
+                found.push((stem, path, source, Vec::new()));
+            }
+        }
+    }
+    found
+}
+
+/// A Lua error on one line, without the traceback.
+fn short(error: &mlua::Error) -> String {
+    let text = error.to_string();
+    text.lines().next().unwrap_or("erreur").trim().to_string()
+}
+
+/// Runs a program (blocking: off the interface's thread).
+#[cfg(test)]
+pub fn run_program(request: &RunRequest) -> RunResult {
+    run_line(&request.program, &request.args, request.cwd.as_deref())
+}
+
+/// The same, from its parts (which, unlike the request, can go to another
+/// thread).
+pub fn run_line(program: &str, args: &[String], cwd: Option<&Path>) -> RunResult {
+    let mut command = std::process::Command::new(program);
+    command.args(args);
+    if let Some(cwd) = cwd {
+        command.current_dir(cwd);
+    }
+    match command.output() {
+        Ok(out) => RunResult {
+            code: out.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        },
+        Err(e) => RunResult { code: -1, stdout: String::new(), stderr: format!("{program} : {e}") },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with(name: &str, source: &str) -> (PathBuf, Extensions) {
+        let dir = std::env::temp_dir().join(format!("feather-test-ext-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{name}.lua")), source).unwrap();
+        let extensions = Extensions::load(Some(&dir), &[]);
+        (dir, extensions)
+    }
+
+    #[test]
+    fn a_command_reads_the_context_and_asks_for_actions() {
+        let (dir, mut extensions) = with(
+            "hello",
+            r#"
+            feather.extension { description = "dit bonjour" }
+            feather.command { id = "hello.say", title = "Dire bonjour", key = "ctrl-alt-b", run = function(ctx)
+                ctx:notify("bonjour " .. ctx.language .. " " .. ctx.line)
+                ctx:insert("/* " .. #ctx.text .. " */")
+            end }
+            "#,
+        );
+        let info = extensions.infos().find(|i| i.name == "hello").unwrap();
+        assert_eq!(info.description, "dit bonjour");
+        assert_eq!(info.commands[0].key.as_deref(), Some("ctrl-alt-b"));
+        let context = Context { language: "c".into(), text: "int x;".into(), line: 3, ..Default::default() };
+        let actions = extensions.run_command("hello.say", &context).unwrap();
+        assert!(matches!(&actions[0], Action::Notify(s) if s == "bonjour c 3"));
+        assert!(matches!(&actions[1], Action::Insert(s) if s == "/* 6 */"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_hook_runs_a_program_and_its_done_function_gets_the_result() {
+        let (dir, mut extensions) = with(
+            "check",
+            r#"
+            feather.on("save", function(ctx)
+                ctx:run { "echo", "hi", done = function(ctx, r) ctx:notify(r.code .. ":" .. r.stdout) end }
+            end)
+            "#,
+        );
+        let actions = extensions.fire("save", &Context::default());
+        let Some(Action::Run(request)) = actions.into_iter().next() else { panic!("a run") };
+        assert_eq!((request.program.as_str(), request.args.clone()), ("echo", vec!["hi".to_string()]));
+        let result = run_program(&request);
+        let actions = extensions.finish_run(&request, result, &Context::default());
+        assert!(matches!(&actions[0], Action::Notify(s) if s == "0:hi\n"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn mistakes_and_endless_loops_are_reported_not_fatal() {
+        let (dir, mut extensions) = with(
+            "broken",
+            r#"
+            feather.command { id = "broken.loop", run = function() while true do end end }
+            feather.on("open", function() error("oops") end)
+            "#,
+        );
+        let started = Instant::now();
+        let error = extensions.run_command("broken.loop", &Context::default()).unwrap_err();
+        assert!(error.contains("2 secondes"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(4));
+        extensions.fire("open", &Context::default());
+        assert!(extensions.first_error().unwrap().contains("oops"));
+        std::fs::write(dir.join("syntax.lua"), "feather.command {").unwrap();
+        let reloaded = Extensions::load(Some(&dir), &[]);
+        assert!(reloaded.infos().find(|i| i.name == "syntax").unwrap().error.is_some());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn verdant_is_a_built_in_extension_that_can_be_turned_off() {
+        let on = Extensions::load(None, &[]);
+        assert_eq!(on.themes().len(), 1);
+        assert!(on.themes()[0].contains("name = \"Verdant\""));
+        let off = Extensions::load(None, &["verdant".to_string()]);
+        assert!(off.themes().is_empty());
+        assert!(!off.infos().find(|i| i.name == "verdant").unwrap().enabled);
+    }
+}

@@ -218,6 +218,42 @@ impl EditorPanel {
         self.state.update(cx, |s, cx| s.set_cursor_position(position, window, cx));
     }
 
+    /// What an extension's command or hook gets to know.
+    pub fn context(&self, cx: &App) -> crate::extensions::Context {
+        let (line, column) = self.cursor(cx);
+        crate::extensions::Context {
+            path: self.path.clone(),
+            language: self.language.to_string(),
+            text: self.state.read(cx).text().to_string(),
+            line,
+            column,
+        }
+    }
+
+    /// Replaces the whole text (one undo step), keeping the cursor about
+    /// where it was. Nothing happens when the text is the same.
+    pub fn replace_all(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        if state.text().to_string() == text {
+            return;
+        }
+        let (len, cursor) = (state.text().len(), state.cursor());
+        self.state.update(cx, |s, cx| {
+            s.set_selected_range(0..len, cx);
+            s.replace(text.to_string(), window, cx);
+            let mut caret = cursor.min(text.len());
+            while !text.is_char_boundary(caret) {
+                caret -= 1;
+            }
+            s.set_selected_range(caret..caret, cx);
+        });
+    }
+
+    /// Types `text` at the cursor (over the selection).
+    pub fn insert(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.update(cx, |s, cx| s.replace(text.to_string(), window, cx));
+    }
+
     /// The errors and warnings the language server reported.
     pub fn problems(&self, cx: &App) -> Vec<problems::Problem> {
         use gpui_kit::component::highlighter::DiagnosticSeverity;
@@ -360,6 +396,7 @@ impl EditorPanel {
         match std::fs::write(path, text.as_bytes()) {
             Ok(()) => {
                 self.dirty = false;
+                cx.emit(EditorEvent::Saved);
                 cx.notify();
             }
             Err(err) => eprintln!("feather: could not save {}: {err}", path.display()),
@@ -442,6 +479,14 @@ impl Panel for EditorPanel {
 }
 
 impl EventEmitter<PanelEvent> for EditorPanel {}
+
+/// What an editor tells the workspace.
+pub enum EditorEvent {
+    /// Written to its file (extensions' "save" hooks run).
+    Saved,
+}
+
+impl EventEmitter<EditorEvent> for EditorPanel {}
 
 impl Focusable for EditorPanel {
     fn focus_handle(&self, cx: &App) -> FocusHandle {

@@ -66,6 +66,31 @@ Feather parle aux serveurs de langage : erreurs soulignées en direct, autocompl
 
 Python : basedpyright est réglé au niveau « standard » (celui de pyright, proche de mypy) et non à son niveau le plus pointilleux, qui signalait par exemple le résultat inutilisé d'un `f.write(...)`. Un `pyrightconfig.json` ou une section `[tool.basedpyright]` du projet passe avant.
 
+## Extensions (Lua)
+
+Une extension est un fichier Lua dans le dossier `extensions/` de la config : `extensions/nom.lua`, ou `extensions/nom/init.lua` (avec ses thèmes dans `extensions/nom/themes/*.toml`). Elle est rechargée dès que tu l'enregistres. Réglages → Extensions les liste, avec leur description, leurs commandes, leur erreur éventuelle, et un bouton pour les couper (`[extensions] disabled` dans `settings.toml`). Le thème Verdant est la première extension fournie : coupée, il disparaît de la liste des thèmes.
+
+```lua
+feather.extension { description = "Tamponne le langage du fichier" }
+
+-- Une commande : dans la palette (ctrl-shift-p), et sur une touche.
+feather.command {
+  id = "tampon.inserer", title = "Tampon : insérer", key = "ctrl-alt-j",
+  run = function(ctx)
+    ctx:insert("/* " .. ctx.language .. " */")
+  end,
+}
+
+-- Un événement : "save" (après chaque enregistrement) ou "open".
+feather.on("save", function(ctx)
+  ctx:run { "wc", "-l", ctx.path, done = function(ctx, r)
+    ctx:notify("lignes : " .. r.stdout)
+  end }
+end)
+```
+
+Une commande reçoit `ctx` : `ctx.path`, `ctx.language`, `ctx.text`, `ctx.line`, `ctx.column` (à partir de 1), et elle demande des choses à Feather, faites quand elle a fini : `ctx:set_text(s)` (remplace tout le texte, `ctrl-z` l'annule), `ctx:insert(s)` (au curseur), `ctx:notify(s)` (barre d'état), `ctx:open(chemin, ligne)`, `ctx:run { "programme", "arg", cwd = …, done = function(ctx, r) … end }` (lancé en arrière-plan ; `r.code`, `r.stdout`, `r.stderr`). `feather.api` vaut 1, la version de cette API. Une erreur dans une extension s'affiche dans la barre d'état et dans Réglages → Extensions, sans rien casser d'autre ; une fonction qui tourne plus de 2 secondes est arrêtée. Les raccourcis de `keymap.toml` passent avant ceux des extensions.
+
 ## Personnaliser
 
 Au premier lancement, Feather crée deux fichiers commentés dans son dossier de config (`~/.config/feather` sous Linux, `~/Library/Application Support/feather` sous macOS, `%APPDATA%\feather` sous Windows). Ils sont rechargés dès que tu les enregistres, Feather ouvert. Une faute (clé inconnue, action inexistante) s'affiche en rouge dans la barre d'état, avec sa ligne, et la dernière config valide reste en place. La palette (`ctrl-shift-p`) les ouvre directement : « Ouvrir les réglages », « Ouvrir les raccourcis ».

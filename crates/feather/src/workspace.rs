@@ -35,6 +35,13 @@ use crate::{
     terminal::TerminalPanel,
 };
 
+/// Runs an extension's command (the palette, or the key it chose).
+#[derive(Clone, PartialEq, serde::Deserialize, Action)]
+#[action(namespace = feather, no_json)]
+pub struct RunExtensionCommand {
+    pub id: String,
+}
+
 actions!(
     feather,
     [
@@ -633,6 +640,9 @@ impl Workspace {
             }
             let mut keymap_watch = config::FileWatch::default();
             let mut themes_watch = config::FolderWatch::default();
+            let mut extensions_watch = config::TreeWatch::default();
+            let extensions_dir = dir.join("extensions");
+            extensions_watch.changed(&extensions_dir);
             // Already loaded at startup.
             settings_watch.changed(&settings_path);
             keymap_watch.changed(&keymap_path);
@@ -643,10 +653,15 @@ impl Workspace {
                 let settings_changed = settings_watch.changed(&settings_path) | preset_changed;
                 let keymap_changed = keymap_watch.changed(&keymap_path);
                 let themes_changed = themes_watch.changed(&themes_dir);
-                if !settings_changed && !keymap_changed && !themes_changed {
+                let extensions_changed = extensions_watch.changed(&extensions_dir);
+                if !settings_changed && !keymap_changed && !themes_changed && !extensions_changed {
                     continue;
                 }
                 let alive = this.update_in(cx, |this: &mut Self, window, cx| {
+                    if extensions_changed {
+                        config::reload_extensions(cx);
+                        this.apply_settings(window, cx);
+                    }
                     if themes_changed {
                         config::reload_themes(cx);
                         this.apply_settings(window, cx);
@@ -671,6 +686,11 @@ impl Workspace {
     /// Applies new settings everywhere: theme and fonts, the terminal's font,
     /// the indentation of the open files.
     fn apply_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Extensions turned on or off: loaded again (themes included).
+        let disabled = &cx.global::<config::Settings>().extensions.disabled;
+        if cx.try_global::<crate::extensions::Extensions>().is_some_and(|e| e.disabled() != disabled.as_slice()) {
+            config::reload_extensions(cx);
+        }
         config::apply_theme(Some(window), cx);
         let mode = cx.global::<config::Settings>().tabs.mode;
         self.tab_mode.set(mode);
@@ -795,6 +815,16 @@ impl Workspace {
         });
         self._subscriptions.push(blur);
         self.attach_language_server(&editor, cx);
+        // Extensions: "save" after each write, "open" now.
+        let saved = cx.subscribe_in(&editor, window, |this, editor, event: &editor_panel::EditorEvent, window, cx| {
+            match event {
+                editor_panel::EditorEvent::Saved => this.fire_extension_event("save", editor.clone(), window, cx),
+            }
+        });
+        self._subscriptions.push(saved);
+        if editor.read(cx).path().is_some() {
+            self.fire_extension_event("open", editor.clone(), window, cx);
+        }
         self.active_editor = Some(editor.clone());
         let path = editor.read(cx).path().map(Path::to_path_buf);
         if path.is_some() {
@@ -1291,6 +1321,90 @@ impl Workspace {
         self.reveal(terminal, self.terminal_at, window, cx);
     }
 
+    /// The editor with the focus, or the last one used.
+    fn current_editor(&self, window: &Window, cx: &App) -> Option<Entity<EditorPanel>> {
+        self.editors
+            .iter()
+            .find(|e| e.focus_handle(cx).contains_focused(window, cx) && self.is_in_dock(e, cx))
+            .or(self.active_editor.as_ref().filter(|e| self.is_in_dock(e, cx)))
+            .cloned()
+    }
+
+    fn run_extension_command(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = self.current_editor(window, cx);
+        let context = editor.as_ref().map(|e| e.read(cx).context(cx)).unwrap_or_default();
+        let result = cx.global_mut::<crate::extensions::Extensions>().run_command(id, &context);
+        match result {
+            Ok(actions) => self.apply_extension_actions(editor, actions, window, cx),
+            Err(e) => self.show_notice(e, cx),
+        }
+    }
+
+    /// Runs the extensions' hooks of `event` for an editor.
+    fn fire_extension_event(&mut self, event: &str, editor: Entity<EditorPanel>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(extensions) = cx.try_global::<crate::extensions::Extensions>() else { return };
+        if extensions.infos().all(|i| !i.enabled) {
+            return;
+        }
+        let context = editor.read(cx).context(cx);
+        let actions = cx.global_mut::<crate::extensions::Extensions>().fire(event, &context);
+        cx.global_mut::<config::ConfigErrors>().extensions =
+            cx.global::<crate::extensions::Extensions>().first_error();
+        self.apply_extension_actions(Some(editor), actions, window, cx);
+    }
+
+    /// Does what an extension asked for.
+    fn apply_extension_actions(
+        &mut self,
+        editor: Option<Entity<EditorPanel>>,
+        actions: Vec<crate::extensions::Action>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::extensions::Action;
+        for action in actions {
+            match action {
+                Action::SetText(text) => {
+                    if let Some(editor) = &editor {
+                        editor.update(cx, |e, cx| e.replace_all(&text, window, cx));
+                    }
+                }
+                Action::Insert(text) => {
+                    if let Some(editor) = &editor {
+                        editor.update(cx, |e, cx| e.insert(&text, window, cx));
+                    }
+                }
+                Action::Notify(text) => self.show_notice(text, cx),
+                Action::Open(path, line) => {
+                    self.open_file(path.clone(), window, cx);
+                    if let (Some(line), Some(opened)) = (line, self.editor_of_path(&path, cx)) {
+                        opened.update(cx, |e, cx| e.go_to_line(line, window, cx));
+                    }
+                }
+                Action::Run(request) => {
+                    let path = editor.as_ref().and_then(|e| e.read(cx).path().map(Path::to_path_buf));
+                    let (program, args, cwd) = (request.program.clone(), request.args.clone(), request.cwd.clone());
+                    let running = cx.background_spawn(async move {
+                        crate::extensions::run_line(&program, &args, cwd.as_deref())
+                    });
+                    cx.spawn_in(window, async move |this, cx| {
+                        let result = running.await;
+                        this.update_in(cx, |this: &mut Self, window, cx| {
+                            // The file it ran for, if still open.
+                            let editor = path.as_ref().and_then(|p| this.editor_of_path(p, cx));
+                            let context = editor.as_ref().map(|e| e.read(cx).context(cx)).unwrap_or_default();
+                            let actions =
+                                cx.global_mut::<crate::extensions::Extensions>().finish_run(&request, result, &context);
+                            this.apply_extension_actions(editor, actions, window, cx);
+                        })
+                        .ok();
+                    })
+                    .detach();
+                }
+            }
+        }
+    }
+
     /// Shows `text` in the status bar for a few seconds.
     fn show_notice(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         let delay = Duration::from_secs(4);
@@ -1307,7 +1421,7 @@ impl Workspace {
     /// palette's commands, plus moving panels.
     pub(crate) fn shortcut_commands() -> Vec<PaletteCommand> {
         let mut commands = Self::palette_commands();
-        let c = |label, action: Box<dyn Action>| PaletteCommand { label, action };
+        let c = |label: &'static str, action: Box<dyn Action>| PaletteCommand { label: label.into(), action };
         commands.extend([
             c("Envoyer le panneau à gauche", Box::new(MovePanelLeft)),
             c("Envoyer le panneau à droite", Box::new(MovePanelRight)),
@@ -1328,7 +1442,7 @@ impl Workspace {
             DeleteLine, DuplicateLine, MoveLineDown, MoveLineUp, Save, SelectLine,
             SelectNextOccurrence, ToggleComment,
         };
-        let c = |label, action: Box<dyn Action>| PaletteCommand { label, action };
+        let c = |label: &'static str, action: Box<dyn Action>| PaletteCommand { label: label.into(), action };
         vec![
             c("Chercher un fichier", Box::new(OpenFileFinder)),
             c("Ouvrir un fichier à côté (split)", Box::new(OpenBeside)),
@@ -1382,7 +1496,15 @@ impl Workspace {
         self.dismiss_bubbles(cx);
         let return_focus = window.focused(cx);
         let roots = self.explorer.read(cx).roots().to_vec();
-        let palette = Palette::new(&roots, Self::palette_commands(), query, window, cx);
+        let mut commands = Self::palette_commands();
+        // The extensions' commands too.
+        if let Some(extensions) = cx.try_global::<crate::extensions::Extensions>() {
+            commands.extend(extensions.commands().into_iter().map(|c| PaletteCommand {
+                label: c.title.into(),
+                action: Box::new(RunExtensionCommand { id: c.id }),
+            }));
+        }
+        let palette = Palette::new(&roots, commands, query, window, cx);
         let events = cx.subscribe_in(&palette, window, |this, _, event: &PaletteEvent, window, cx| {
             this.on_palette_event(event, window, cx)
         });
@@ -1525,6 +1647,9 @@ impl Render for Workspace {
                 this.ask(Question::NewPreset, window, cx)
             }))
             .on_action(cx.listener(|this, _: &OpenPreset, window, cx| this.ask(Question::OpenPreset, window, cx)))
+            .on_action(cx.listener(|this, action: &RunExtensionCommand, window, cx| {
+                this.run_extension_command(&action.id, window, cx)
+            }))
             .on_action(cx.listener(|_, _: &ToggleErrorArrows, _, cx| {
                 let on = cx.global::<config::Settings>().editor.error_arrows;
                 if let Err(e) = config::set_setting(&["editor", "error_arrows"], toml_edit::value(!on), cx) {
@@ -2929,6 +3054,57 @@ while True:
         assert!(!on(cx));
         cx.dispatch_action(super::ToggleErrorArrows);
         assert!(on(cx));
+    }
+
+    #[gpui_kit::test]
+    fn an_extension_command_and_save_hook_work_in_the_editor(cx: &mut TestAppContext) {
+        let dir = project("extension");
+        let config = dir.join("config");
+        std::fs::create_dir_all(config.join("extensions")).unwrap();
+        std::fs::write(
+            config.join("extensions/hello.lua"),
+            r#"
+            feather.command { id = "hello.stamp", title = "Tamponner", key = "ctrl-alt-j", run = function(ctx)
+                ctx:insert("/* " .. ctx.language .. " */")
+            end }
+            feather.on("save", function(ctx) ctx:notify("enregistré : " .. ctx.path:match("[^/]+$")) end)
+            "#,
+        )
+        .unwrap();
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.update(|_, cx| {
+            cx.set_global(crate::config::ConfigDir(Some(config.clone())));
+            crate::config::reload_extensions(cx);
+        });
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("src/main.c"), window, cx)));
+        cx.run_until_parked();
+        let editor = cx.update(|_, cx| workspace.read(cx).editor_of_path(&dir.join("src/main.c"), cx).unwrap());
+        let text = |cx: &mut VisualTestContext| cx.update(|_, cx| editor.read(cx).state.read(cx).text().to_string());
+
+        // Its key runs it; what it inserts lands at the cursor.
+        cx.simulate_keystrokes("ctrl-alt-j");
+        cx.run_until_parked();
+        assert!(text(cx).starts_with("/* c */"), "{:?}", text(cx));
+
+        // It is in the palette.
+        cx.simulate_keystrokes("ctrl-shift-p");
+        cx.simulate_input("Tamponner");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(text(cx).starts_with("/* c *//* c */"), "{:?}", text(cx));
+
+        // Saving runs its hook.
+        cx.simulate_keystrokes("ctrl-s");
+        cx.run_until_parked();
+        let notice = cx.update(|_, cx| workspace.read(cx).notice.as_ref().map(|(n, _)| n.to_string()));
+        assert_eq!(notice.as_deref(), Some("enregistré : main.c"));
+
+        // Turned off, it is gone.
+        cx.update(|_, cx| crate::config::set_setting(&["extensions", "disabled"], toml_edit::value(toml_edit::Array::from_iter(["hello"])), cx)).unwrap();
+        cx.run_until_parked();
+        let commands = cx.update(|_, cx| cx.global::<crate::extensions::Extensions>().commands().len());
+        assert_eq!(commands, 0);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[gpui_kit::test]

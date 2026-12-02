@@ -126,6 +126,13 @@ pub enum AutoInstall {
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
+pub struct ExtensionsSettings {
+    /// Extensions turned off, by name.
+    pub disabled: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
 pub struct LspSettings {
     pub auto_install: AutoInstall,
 }
@@ -159,6 +166,7 @@ pub struct Settings {
     pub ui: UiSettings,
     pub tabs: TabsSettings,
     pub lsp: LspSettings,
+    pub extensions: ExtensionsSettings,
     /// By language name ("c", "python"...), plus "default" for the others.
     pub indent: BTreeMap<String, Indent>,
 }
@@ -175,6 +183,7 @@ impl Default for Settings {
             ui: UiSettings::default(),
             tabs: TabsSettings::default(),
             lsp: LspSettings::default(),
+            extensions: ExtensionsSettings::default(),
             indent,
         }
     }
@@ -259,7 +268,7 @@ const SECTIONS: &[(&str, Option<&str>)] =
     &[("global", None), ("editor", Some("EditorPanel")), ("terminal", Some("Terminal")), ("explorer", Some("Explorer"))];
 
 /// One parsed line of keymap.toml.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserBinding {
     pub keys: String,
     /// `None` disables the keys (an empty action in the file).
@@ -323,10 +332,46 @@ pub fn apply_keymap(user: &[UserBinding], cx: &mut App) -> Result<(), String> {
         bindings.push(key_binding);
     }
     let base = cx.try_global::<BaseKeymap>().map(|b| b.0.clone()).unwrap_or_default();
+    let from_extensions = extension_bindings(cx);
     cx.clear_key_bindings();
     cx.bind_keys(base);
+    // Extensions' keys, then keymap.toml's, which always win.
+    cx.bind_keys(from_extensions);
     cx.bind_keys(bindings);
+    cx.set_global(LastUserBindings(user.to_vec()));
     Ok(())
+}
+
+/// keymap.toml's bindings last applied, to apply again with new extensions.
+struct LastUserBindings(Vec<UserBinding>);
+
+impl Global for LastUserBindings {}
+
+/// The keys the enabled extensions give their commands.
+fn extension_bindings(cx: &App) -> Vec<KeyBinding> {
+    let Some(extensions) = cx.try_global::<crate::extensions::Extensions>() else { return Vec::new() };
+    extensions
+        .commands()
+        .into_iter()
+        .filter_map(|command| {
+            let key = command.key?;
+            let action = Box::new(crate::workspace::RunExtensionCommand { id: command.id });
+            KeyBinding::load(&key, action, None, false, None, cx).ok()
+        })
+        .collect()
+}
+
+/// (Re)loads the extensions (built-in, and those of the config folder's
+/// extensions/), then the themes and the keys that depend on them.
+pub fn reload_extensions(cx: &mut App) {
+    let dir = cx.try_global::<ConfigDir>().and_then(|d| d.0.clone()).map(|d| d.join("extensions"));
+    let disabled = cx.global::<Settings>().extensions.disabled.clone();
+    let extensions = crate::extensions::Extensions::load(dir.as_deref(), &disabled);
+    cx.global_mut::<ConfigErrors>().extensions = extensions.first_error();
+    cx.set_global(extensions);
+    reload_themes(cx);
+    let user = cx.try_global::<LastUserBindings>().map(|b| b.0.clone()).unwrap_or_default();
+    let _ = apply_keymap(&user, cx);
 }
 
 pub const DEFAULT_SETTINGS: &str = r#"# Réglages de Feather. Rechargés dès que tu enregistres ce fichier.
@@ -381,6 +426,12 @@ mode = "normal"
 # « Installer un serveur de langage », ou Réglages → Serveurs de langage),
 # "never" jamais.
 auto_install = "always"
+
+[extensions]
+# Les extensions coupées, par nom (Réglages → Extensions). Les tiennes vont
+# dans le dossier extensions/ à côté de ce fichier : extensions/nom.lua, ou
+# extensions/nom/init.lua (avec ses thèmes dans extensions/nom/themes/).
+disabled = []
 
 # Indentation par langage : { tabs = 4 } ou { spaces = 4 }.
 # "default" vaut pour tous les langages sans ligne à eux.
@@ -451,22 +502,20 @@ pub fn ensure_files(dir: &Path, cx: &App) -> std::io::Result<()> {
     if !keymap.exists() {
         std::fs::write(&keymap, default_keymap(cx))?;
     }
-    // A copy of Verdant to start your own themes from.
-    let themes = dir.join("themes");
-    if !themes.exists() {
-        std::fs::create_dir_all(&themes)?;
-        std::fs::write(themes.join("verdant.toml"), BUILTIN_THEMES[0])?;
-    }
-    update_verdant_copy(&themes, PREVIOUS_VERDANTS)
+    std::fs::create_dir_all(dir.join("themes"))?;
+    std::fs::create_dir_all(dir.join("extensions"))?;
+    let mut known = PREVIOUS_VERDANTS.to_vec();
+    known.push(fingerprint(BUILTIN_THEMES[0].as_bytes()));
+    remove_verdant_copy(&dir.join("themes"), &known)
 }
 
-/// The copy has Verdant's name, so it replaces the built-in theme: an
-/// untouched copy of an older Verdant would keep its old colors forever.
-/// Brought up to date, unless it was edited.
-fn update_verdant_copy(themes: &Path, previous: &[u64]) -> std::io::Result<()> {
+/// Verdant is an extension now (Réglages → Extensions turns it off). The
+/// copy earlier versions put in themes/ would bring it back regardless:
+/// gone, unless it was edited (then it is the user's own theme).
+fn remove_verdant_copy(themes: &Path, known: &[u64]) -> std::io::Result<()> {
     let copy = themes.join("verdant.toml");
-    if std::fs::read(&copy).is_ok_and(|text| previous.contains(&fingerprint(&text))) {
-        std::fs::write(&copy, BUILTIN_THEMES[0])?;
+    if std::fs::read(&copy).is_ok_and(|text| known.contains(&fingerprint(&text))) {
+        std::fs::remove_file(&copy)?;
     }
     Ok(())
 }
@@ -488,13 +537,14 @@ pub struct ConfigErrors {
     pub settings: Option<String>,
     pub keymap: Option<String>,
     pub themes: Option<String>,
+    pub extensions: Option<String>,
 }
 
 impl Global for ConfigErrors {}
 
 impl ConfigErrors {
     pub fn first(&self) -> Option<&str> {
-        self.settings.as_deref().or(self.keymap.as_deref()).or(self.themes.as_deref())
+        self.settings.as_deref().or(self.keymap.as_deref()).or(self.themes.as_deref()).or(self.extensions.as_deref())
     }
 }
 
@@ -519,7 +569,7 @@ pub fn load(cx: &mut App) {
     cx.set_global(ConfigErrors::default());
     if cfg!(test) {
         cx.set_global(ConfigDir(None));
-        reload_themes(cx);
+        reload_extensions(cx);
         return;
     }
     let dir = config_dir();
@@ -528,9 +578,9 @@ pub fn load(cx: &mut App) {
         cx.global_mut::<ConfigErrors>().settings = Some(format!("{} : {e}", dir.display()));
         return;
     }
-    reload_themes(cx);
     reload_settings(&dir, cx);
     reload_keymap(&dir, cx);
+    reload_extensions(cx);
 }
 
 /// Rereads settings.toml. True when the settings changed; on a mistake the
@@ -685,8 +735,10 @@ pub fn parse_theme(text: &str) -> Result<ThemeConfig, String> {
 /// Reloads the built-in themes and the themes folder's; a broken file is
 /// skipped and reported.
 pub fn reload_themes(cx: &mut App) {
+    // The enabled extensions' themes (Verdant is one), then the folder's.
+    let from_extensions = cx.try_global::<crate::extensions::Extensions>().map(|e| e.themes()).unwrap_or_default();
     let mut themes: Vec<Rc<ThemeConfig>> =
-        BUILTIN_THEMES.iter().filter_map(|text| parse_theme(text).ok()).map(Rc::new).collect();
+        from_extensions.iter().filter_map(|text| parse_theme(text).ok()).map(Rc::new).collect();
     let mut error = None;
     if let Some(dir) = cx.try_global::<ConfigDir>().and_then(|d| d.0.clone()) {
         let mut files: Vec<PathBuf> = std::fs::read_dir(dir.join("themes"))
@@ -943,6 +995,34 @@ pub fn edit_toml(text: &str, keys: &[&str], value: toml_edit::Item) -> Result<St
 
 /// Notices when a folder's files change (added, removed or modified).
 #[derive(Default)]
+/// Notices when anything changes in a folder, down to two levels (an
+/// extension's init.lua and its themes).
+pub struct TreeWatch {
+    seen: Vec<(PathBuf, Option<SystemTime>)>,
+}
+
+impl TreeWatch {
+    pub fn changed(&mut self, dir: &Path) -> bool {
+        let mut now = Vec::new();
+        let mut stack = vec![(dir.to_path_buf(), 0)];
+        while let Some((current, depth)) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&current) else { continue };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                now.push((path.clone(), entry.metadata().and_then(|m| m.modified()).ok()));
+                if depth < 2 && path.is_dir() {
+                    stack.push((path, depth + 1));
+                }
+            }
+        }
+        now.sort();
+        let changed = now != self.seen;
+        self.seen = now;
+        changed
+    }
+}
+
+#[derive(Default)]
 pub struct FolderWatch {
     seen: Vec<(PathBuf, Option<SystemTime>)>,
 }
@@ -1024,20 +1104,20 @@ mod tests {
     }
 
     #[test]
-    fn an_untouched_old_verdant_copy_is_updated_and_an_edited_one_kept() {
+    fn an_untouched_verdant_copy_goes_and_an_edited_one_stays() {
         assert!(!PREVIOUS_VERDANTS.contains(&fingerprint(BUILTIN_THEMES[0].as_bytes())), "the current one is not old");
         let dir = std::env::temp_dir().join(format!("feather-test-verdant-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let copy = dir.join("verdant.toml");
-        let previous = [fingerprint(b"an older verdant")];
-
-        std::fs::write(&copy, "an older verdant").unwrap();
-        update_verdant_copy(&dir, &previous).unwrap();
-        assert_eq!(std::fs::read_to_string(&copy).unwrap(), BUILTIN_THEMES[0], "an untouched copy is updated");
+        let known = [fingerprint(b"an older verdant")];
 
         std::fs::write(&copy, "an older verdant, edited").unwrap();
-        update_verdant_copy(&dir, &previous).unwrap();
-        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "an older verdant, edited", "an edited copy is kept");
+        remove_verdant_copy(&dir, &known).unwrap();
+        assert!(copy.exists(), "an edited copy is the user's theme");
+
+        std::fs::write(&copy, "an older verdant").unwrap();
+        remove_verdant_copy(&dir, &known).unwrap();
+        assert!(!copy.exists(), "an untouched copy goes: the extension brings Verdant");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

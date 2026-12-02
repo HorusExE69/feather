@@ -34,7 +34,7 @@ pub enum PaletteEvent {
 
 /// A command offered in the palette.
 pub struct PaletteCommand {
-    pub label: &'static str,
+    pub label: SharedString,
     pub action: Box<dyn Action>,
 }
 
@@ -234,7 +234,7 @@ impl Palette {
                 self.commands
                     .iter()
                     .enumerate()
-                    .filter_map(|(i, c)| fuzzy::score(query, c.label, 0).map(|(s, _)| (s, i)))
+                    .filter_map(|(i, c)| fuzzy::score(query, &c.label, 0).map(|(s, _)| (s, i)))
                     .collect()
             }
             Mode::Line => vec![(0, 0)],
@@ -318,9 +318,9 @@ impl Palette {
                 .iter()
                 .map(|&i| {
                     let command = &self.commands[i];
-                    let label: SharedString = command.label.into();
+                    let label = command.label.clone();
                     let shortcut = shortcut_for(command.action.as_ref(), window);
-                    CommandItem::new().label(command.label).child(move |_, _| {
+                    CommandItem::new().label(command.label.clone()).child(move |_, _| {
                         div()
                             .w_full()
                             .flex()
