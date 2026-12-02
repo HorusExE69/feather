@@ -69,6 +69,7 @@ actions!(
         CreatePreset,
         OpenPreset,
         InstallLanguageServer,
+        ToggleErrorArrows,
     ]
 );
 
@@ -1354,6 +1355,7 @@ impl Workspace {
             c("Ouvrir les raccourcis (keymap.toml)", Box::new(OpenKeymap)),
             c("Créer un preset", Box::new(CreatePreset)),
             c("Installer un serveur de langage", Box::new(InstallLanguageServer)),
+            c("Afficher ou masquer les flèches d'erreurs", Box::new(ToggleErrorArrows)),
             c("Ouvrir un preset", Box::new(OpenPreset)),
             c("Fichier suivant", Box::new(NextTab)),
             c("Fichier précédent", Box::new(PreviousTab)),
@@ -1523,6 +1525,12 @@ impl Render for Workspace {
                 this.ask(Question::NewPreset, window, cx)
             }))
             .on_action(cx.listener(|this, _: &OpenPreset, window, cx| this.ask(Question::OpenPreset, window, cx)))
+            .on_action(cx.listener(|_, _: &ToggleErrorArrows, _, cx| {
+                let on = cx.global::<config::Settings>().editor.error_arrows;
+                if let Err(e) = config::set_setting(&["editor", "error_arrows"], toml_edit::value(!on), cx) {
+                    cx.global_mut::<config::ConfigErrors>().settings = Some(e);
+                }
+            }))
             .on_action(cx.listener(|this, _: &InstallLanguageServer, window, cx| {
                 this.ask(Question::InstallServer, window, cx)
             }))
@@ -2910,6 +2918,17 @@ while True:
         assert_eq!(focused_file(&workspace, cx).as_deref(), Some("extra.c"));
         std::fs::remove_dir_all(dir).unwrap();
         std::fs::remove_dir_all(other).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_error_arrows_turn_off_and_on(cx: &mut TestAppContext) {
+        let (_workspace, cx) = open(cx);
+        let on = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<crate::config::Settings>().editor.error_arrows);
+        assert!(on(cx), "on by default");
+        cx.dispatch_action(super::ToggleErrorArrows);
+        assert!(!on(cx));
+        cx.dispatch_action(super::ToggleErrorArrows);
+        assert!(on(cx));
     }
 
     #[gpui_kit::test]

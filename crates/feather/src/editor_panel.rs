@@ -262,6 +262,9 @@ impl EditorPanel {
     /// The arrows of errors out of sight, along the top or the bottom of the
     /// code (from `left`, the gutter's separator).
     fn render_arrows(&self, left: Pixels, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if !cx.global::<Settings>().editor.error_arrows {
+            return Vec::new();
+        }
         let problems = self.problems(cx);
         let state = self.state.read(cx);
         let Some(visible) = state.visible_row_range() else { return Vec::new() };
@@ -329,6 +332,8 @@ impl EditorPanel {
     pub fn apply_settings(&mut self, cx: &mut Context<Self>) {
         let indent = cx.global::<Settings>().indent(self.language);
         self.state.update(cx, |s, cx| s.set_tab_size(indent, cx));
+        // The error arrows may have been turned on or off.
+        cx.notify();
     }
 
     fn changed(&mut self, cx: &mut Context<Self>) {

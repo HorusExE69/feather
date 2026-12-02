@@ -131,6 +131,10 @@ fn editor_page() -> SettingPage {
         |cx| settings(cx).editor.autosave_delay_ms > 0,
         |on, cx| set(&["editor", "autosave_delay_ms"], toml_edit::value(if on { 1000 } else { 0 }), cx),
     );
+    let arrows = SettingField::switch(
+        |cx| settings(cx).editor.error_arrows,
+        |on, cx| set(&["editor", "error_arrows"], toml_edit::value(on), cx),
+    );
     let delay = SettingField::number_input(
         number(100., 10_000., 100.),
         |cx| settings(cx).editor.autosave_delay_ms.max(100) as f64,
@@ -175,6 +179,9 @@ fn editor_page() -> SettingPage {
             .item(SettingItem::new("Taille", size))
             .item(SettingItem::new("Sauvegarde automatique", autosave).description("Enregistre tout seul après la dernière frappe."))
             .item(SettingItem::new("Délai de sauvegarde (ms)", delay))
+            .item(SettingItem::new("Flèches d'erreurs", arrows).description(
+                "En haut et en bas du code, pour les erreurs hors de l'écran : plus à droite, plus loin.",
+            ))
             .item(SettingItem::new("Prendre la complétion", accept).description(
                 "Tab : Entrée va à la ligne. La touche de Tab se change dans Raccourcis (« Prendre la complétion »).",
             )),

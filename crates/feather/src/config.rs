@@ -38,6 +38,8 @@ pub struct EditorSettings {
     /// Milliseconds after the last keystroke; 0 turns autosave off.
     pub autosave_delay_ms: u64,
     pub accept_completion: AcceptCompletion,
+    /// Arrows at the top and bottom of the code for errors out of sight.
+    pub error_arrows: bool,
 }
 
 impl Default for EditorSettings {
@@ -47,6 +49,7 @@ impl Default for EditorSettings {
             font_size: 13.,
             autosave_delay_ms: 1000,
             accept_completion: AcceptCompletion::default(),
+            error_arrows: true,
         }
     }
 }
@@ -346,6 +349,9 @@ autosave_delay_ms = 1000
 # alors à la ligne), "enter" ou "both". La touche de "tab" se change comme
 # les autres raccourcis (action editor::AcceptCompletion).
 accept_completion = "tab"
+# Flèches en haut et en bas du code pour les erreurs hors de l'écran (plus
+# à droite, plus loin). Palette : « Afficher ou masquer les flèches d'erreurs ».
+error_arrows = true
 
 [terminal]
 font_family = "JetBrainsMono Nerd Font"
