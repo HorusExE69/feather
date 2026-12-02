@@ -623,7 +623,7 @@ pub fn active_preset(cx: &App) -> Option<&str> {
 }
 
 /// Options of Feather itself: no preset may take their name.
-pub const RESERVED_FLAGS: &[&str] = &["version", "bench", "help", "new-window", "add", "preset", "check", "dump-api"];
+pub const RESERVED_FLAGS: &[&str] = &["version", "bench", "help", "new-window", "add", "install", "preset", "check", "dump-api"];
 
 /// A preset's name is its command-line option: lowercase letters, digits,
 /// `-` and `_`, starting with a letter or a digit.

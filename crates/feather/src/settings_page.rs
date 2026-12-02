@@ -251,77 +251,6 @@ fn indentation_page() -> SettingPage {
 }
 
 /// One row per action: its name, its keys, "Modifier" and "Défaut".
-/// The extensions: each one on or off, what it is, its commands.
-fn extensions_page(cx: &App) -> SettingPage {
-    let mut group = SettingGroup::new();
-    let names: Vec<String> = cx
-        .try_global::<crate::extensions::Extensions>()
-        .map(|e| e.infos().map(|i| i.name.clone()).collect())
-        .unwrap_or_default();
-    for name in names {
-        group = group.item(SettingItem::render(move |_, _, cx| {
-            let theme = cx.theme();
-            let (muted, danger) = (theme.muted_foreground, theme.danger);
-            let Some(info) = cx
-                .try_global::<crate::extensions::Extensions>()
-                .and_then(|e| e.infos().find(|i| i.name == name).cloned())
-            else {
-                return div();
-            };
-            let origin = match &info.origin {
-                crate::extensions::Origin::BuiltIn => "fournie avec Feather".to_string(),
-                crate::extensions::Origin::User(path) => path.display().to_string(),
-            };
-            let commands: Vec<String> = info
-                .commands
-                .iter()
-                .map(|c| match &c.key {
-                    Some(key) => format!("{} ({key})", c.title),
-                    None => c.title.clone(),
-                })
-                .collect();
-            let toggle_name = info.name.clone();
-            let enabled = info.enabled;
-            div()
-                .w_full()
-                .flex()
-                .items_start()
-                .gap_3()
-                .py_1()
-                .child(
-                    div()
-                        .flex_1()
-                        .child(info.name.clone())
-                        .children((!info.description.is_empty()).then(|| div().text_sm().child(info.description.clone())))
-                        .child(div().text_xs().text_color(muted).child(origin))
-                        .children((!commands.is_empty()).then(|| {
-                            div().text_xs().text_color(muted).child(format!("Commandes : {}", commands.join(", ")))
-                        }))
-                        .children(info.error.clone().map(|e| div().text_xs().text_color(danger).child(e))),
-                )
-                .child(
-                    Button::new(SharedString::from(format!("toggle-ext-{}", info.name)))
-                        .label(if enabled { "Désactiver" } else { "Activer" })
-                        .small()
-                        .ghost()
-                        .on_click(move |_, _, cx| {
-                            let mut disabled = settings(cx).extensions.disabled.clone();
-                            if enabled {
-                                disabled.push(toggle_name.clone());
-                            } else {
-                                disabled.retain(|n| *n != toggle_name);
-                            }
-                            let array: toml_edit::Array = disabled.iter().map(|n| n.as_str()).collect();
-                            set(&["extensions", "disabled"], toml_edit::value(array), cx);
-                        }),
-                )
-        }));
-    }
-    SettingPage::new("Extensions")
-        .description("Les tiennes vont dans le dossier extensions/ de la config : nom.lua, ou nom/init.lua avec ses thèmes dans nom/themes/. Rechargées dès que tu les enregistres.")
-        .group(group)
-}
-
 /// The language servers: installing, updating, removing; whether they
 /// install by themselves.
 fn servers_page(this: WeakEntity<SettingsPanel>) -> SettingPage {
@@ -355,7 +284,7 @@ fn servers_page(this: WeakEntity<SettingsPanel>) -> SettingPage {
                 .unwrap_or_default();
             let installed = status.starts_with("installé par Feather");
             let running = status == "installation…";
-            let languages = spec.languages.join(", ");
+            let languages = if spec.languages.is_empty() { "outil".to_string() } else { spec.languages.join(", ") };
             let (install_this, remove_this) = (this.clone(), this.clone());
             div()
                 .w_full()
@@ -494,7 +423,7 @@ impl Render for SettingsPanel {
         let this = cx.entity().downgrade();
         let recording = self.recording.as_ref().map(|(a, _)| a.clone());
         let mut pages =
-            vec![appearance_page(cx), editor_page(), terminal_page(), indentation_page(), servers_page(this.clone()), extensions_page(cx)];
+            vec![appearance_page(cx), editor_page(), terminal_page(), indentation_page(), servers_page(this.clone())];
         // With a preset (feather --speed), say where the changes go.
         if let Some(name) = config::active_preset(cx) {
             let note: SharedString =

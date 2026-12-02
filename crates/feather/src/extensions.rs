@@ -52,6 +52,7 @@ pub const BUILT_IN: &[(&str, &str, &[(&str, &str)])] = &[
     ("norminette", include_str!("../extensions/norminette.lua"), &[]),
     ("header42", include_str!("../extensions/header42.lua"), &[]),
     ("lines42", include_str!("../extensions/lines42.lua"), &[]),
+    ("pytypes", include_str!("../extensions/pytypes.lua"), &[]),
 ];
 
 /// Where an extension comes from.
@@ -336,6 +337,14 @@ fn install_api(lua: &Lua, registered: &Rc<RefCell<Registered>>) -> mlua::Result<
             }
             r.borrow_mut().hooks.entry(event).or_default().push(lua.create_registry_value(run)?);
             Ok(())
+        })?,
+    )?;
+    // The path of a program Feather installed (Réglages → Serveurs de
+    // langage, or feather --install) or of one in the PATH, or nil.
+    feather.set(
+        "find",
+        lua.create_function(|_, name: String| {
+            Ok(crate::lsp::servers::find_tool(&name).map(|p| p.to_string_lossy().into_owned()))
         })?,
     )?;
     lua.globals().set("feather", feather)
@@ -632,6 +641,38 @@ mod tests {
         assert_eq!((items[0].line, items[0].column), (2, 15));
         // "\t  return": visual column 7 is after the tab (4) and two spaces.
         assert_eq!((items[1].line, items[1].column), (3, 4));
+    }
+
+    #[test]
+    fn pytypes_is_for_python_files_only() {
+        let mut extensions = Extensions::load(None, &[]);
+        let actions = extensions.run_command("pytypes.safe", &Context { language: "c".into(), ..Default::default() }).unwrap();
+        assert!(matches!(&actions[..], [Action::Notify(s)] if s.contains("Python")));
+        let actions = extensions.run_command("pytypes.on_save", &Context::default()).unwrap();
+        assert!(matches!(&actions[..], [Action::Notify(s)] if s.contains("activés")));
+    }
+
+    /// With the real autotyping, installed by Feather:
+    /// `cargo test real_autotyping -- --ignored`.
+    #[test]
+    #[ignore]
+    fn real_autotyping_adds_the_types() {
+        if crate::lsp::servers::find_tool("autotyping").is_none() {
+            return;
+        }
+        let mut extensions = Extensions::load(None, &[]);
+        let text = "def show(maze, verbose=False):\n    print(maze)\n";
+        let context = Context { language: "python".into(), text: text.into(), ..Default::default() };
+        let actions = extensions.run_command("pytypes.safe", &context).unwrap();
+        let Some(Action::Run(request)) = actions.into_iter().next() else { panic!("a run") };
+        let result = run_program(&request);
+        let actions = extensions.finish_run(&request, result, &context);
+        let typed = actions.iter().find_map(|a| match a {
+            Action::SetText(t) => Some(t.clone()),
+            _ => None,
+        });
+        eprintln!("{typed:?}");
+        assert_eq!(typed.as_deref(), Some("def show(maze, verbose: bool=False) -> None:\n    print(maze)\n"));
     }
 
     #[test]

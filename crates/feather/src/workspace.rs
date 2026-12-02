@@ -77,6 +77,7 @@ actions!(
         OpenPreset,
         InstallLanguageServer,
         ToggleErrorArrows,
+        OpenExtensions,
     ]
 );
 
@@ -163,6 +164,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("alt-t", TerminalToFileFolder, None),
         KeyBinding::new("ctrl-p", OpenFileFinder, None),
         KeyBinding::new("ctrl-,", OpenSettings, None),
+        KeyBinding::new("ctrl-shift-x", OpenExtensions, None),
         // Zoom every text, like VSCode; ctrl-+ is ctrl-shift-= on most layouts.
         KeyBinding::new("ctrl-=", ZoomIn, None),
         KeyBinding::new("ctrl-+", ZoomIn, None),
@@ -267,6 +269,8 @@ pub struct Workspace {
     palette_question: Option<Question>,
     /// The settings page, once opened (it may have been closed since).
     settings_page: Option<Entity<SettingsPanel>>,
+    /// The Extensions tab, likewise.
+    extensions_page: Option<Entity<crate::extensions_page::ExtensionsPanel>>,
     /// The tab mode, shared with the skin (which hides the code's tab bars in
     /// collapsed mode and draws its own in compact mode).
     tab_mode: Rc<Cell<config::TabMode>>,
@@ -346,6 +350,7 @@ impl Workspace {
             palette_split: None,
             palette_question: None,
             settings_page: None,
+            extensions_page: None,
             tab_mode,
             strip_hovered: false,
             strip_flash_until: None,
@@ -748,6 +753,27 @@ impl Workspace {
                     d.add_panel_view(panel_handle(page.clone()), DockPlacement::Center, None, window, cx)
                 });
                 self.settings_page = Some(page.clone());
+                page
+            }
+        };
+        self.reveal(page, DockPlacement::Center, window, cx);
+    }
+
+    /// ctrl-shift-x: the Extensions tab, opened or shown.
+    fn open_extensions_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_bubbles(cx);
+        let open = self
+            .extensions_page
+            .clone()
+            .filter(|p| self.dock.read(cx).panel(PanelId::from(p.entity_id())).is_some());
+        let page = match open {
+            Some(page) => page,
+            None => {
+                let page = crate::extensions_page::ExtensionsPanel::new(cx);
+                self.dock.update(cx, |d, cx| {
+                    d.add_panel_view(panel_handle(page.clone()), DockPlacement::Center, None, window, cx)
+                });
+                self.extensions_page = Some(page.clone());
                 page
             }
         };
@@ -1500,6 +1526,7 @@ impl Workspace {
             c("Sélectionner la ligne", Box::new(SelectLine)),
             c("Sélectionner l'occurrence suivante", Box::new(SelectNextOccurrence)),
             c("Ouvrir les réglages", Box::new(OpenSettings)),
+            c("Extensions", Box::new(OpenExtensions)),
             c("Ouvrir settings.toml", Box::new(OpenSettingsFile)),
             c("Ouvrir les raccourcis (keymap.toml)", Box::new(OpenKeymap)),
             c("Créer un preset", Box::new(CreatePreset)),
@@ -1713,6 +1740,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(Some(-1), cx)))
             .on_action(cx.listener(|this, _: &ResetZoom, _, cx| this.zoom(None, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings_page(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenExtensions, window, cx| this.open_extensions_page(window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettingsFile, window, cx| {
                 this.open_file(config::config_dir().join("settings.toml"), window, cx)
             }))
@@ -3142,6 +3170,26 @@ while True:
         });
         assert_eq!(theirs, 0);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn ctrl_shift_x_opens_the_extensions_tab(cx: &mut TestAppContext) {
+        let (workspace, cx) = open(cx);
+        cx.simulate_keystrokes("ctrl-shift-x");
+        cx.run_until_parked();
+        let page = cx.update(|_, cx| workspace.read(cx).extensions_page.clone()).expect("opened");
+        assert!(cx.update(|window, cx| page.focus_handle(cx).contains_focused(window, cx)), "in front, with the focus");
+        // Its button turns an extension off, and back on.
+        let enabled = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| cx.global::<crate::extensions::Extensions>().infos().find(|i| i.name == "lines42").unwrap().enabled)
+        };
+        assert!(enabled(cx));
+        cx.update(|_, cx| crate::extensions_page::toggle("lines42", cx));
+        cx.run_until_parked();
+        assert!(!enabled(cx));
+        cx.update(|_, cx| crate::extensions_page::toggle("lines42", cx));
+        cx.run_until_parked();
+        assert!(enabled(cx));
     }
 
     #[gpui_kit::test]

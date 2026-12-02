@@ -14,6 +14,8 @@ pub struct Args {
     pub new_window: bool,
     /// The folder goes into the running Feather's last window instead.
     pub add: bool,
+    /// `--install NAME`: installs a language server or tool, then exits.
+    pub install: Option<String>,
 }
 
 /// What to do: open a window, or print something and exit with a code.
@@ -28,7 +30,13 @@ pub enum Cli {
 pub fn parse(args: impl IntoIterator<Item = String>, presets: &[String]) -> Cli {
     let mut parsed = Args::default();
     let mut only_paths = false;
+    let mut wants_install = false;
     for arg in args {
+        if wants_install && !arg.starts_with('-') {
+            parsed.install = Some(arg);
+            wants_install = false;
+            continue;
+        }
         if only_paths || !arg.starts_with('-') || arg == "-" {
             parsed.path = Some(PathBuf::from(arg));
             continue;
@@ -43,6 +51,7 @@ pub fn parse(args: impl IntoIterator<Item = String>, presets: &[String]) -> Cli 
             "--bench" => parsed.bench = true,
             "--new-window" | "-n" => parsed.new_window = true,
             "--add" | "-a" => parsed.add = true,
+            "--install" => wants_install = true,
             _ => {
                 let name = arg.trim_start_matches('-');
                 if !arg.starts_with("--") || !presets.iter().any(|p| p == name) {
@@ -57,6 +66,9 @@ pub fn parse(args: impl IntoIterator<Item = String>, presets: &[String]) -> Cli 
                 parsed.preset = Some(name.to_string());
             }
         }
+    }
+    if wants_install {
+        return Cli::Exit { text: "feather : --install demande un nom (clangd, basedpyright, autotyping…)".into(), code: 2 };
     }
     Cli::Run(parsed)
 }
@@ -74,6 +86,9 @@ fn usage(presets: &[String]) -> String {
                         une nouvelle fenêtre, même si ce dossier est déjà ouvert\n  \
            -a, --add    ajoute le dossier à la dernière fenêtre de Feather (liste de\n               \
                         fichiers et ctrl-p), au lieu d'une fenêtre à lui\n  \
+           --install NOM\n               \
+                        installe un serveur de langage ou un outil (clangd,\n               \
+                        basedpyright, bash-language-server, autotyping) et s'arrête\n  \
            --bench      mesure les performances (voir docs/DESIGN.md)\n  \
            --version    affiche la version\n  \
            --help       affiche cette aide\n",
@@ -128,6 +143,12 @@ mod tests {
         for flag in ["-a", "--add"] {
             assert_eq!(run(&[flag, "tests"]), Cli::Run(Args { path: Some("tests".into()), add: true, ..Args::default() }));
         }
+    }
+
+    #[test]
+    fn install_takes_a_name() {
+        assert_eq!(run(&["--install", "autotyping"]), Cli::Run(Args { install: Some("autotyping".into()), ..Args::default() }));
+        assert!(matches!(run(&["--install"]), Cli::Exit { code: 2, .. }));
     }
 
     #[test]

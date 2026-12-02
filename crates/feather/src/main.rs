@@ -11,6 +11,7 @@ mod edit;
 mod editor_panel;
 mod explorer;
 mod extensions;
+mod extensions_page;
 mod fuzzy;
 mod instance;
 mod lsp;
@@ -33,7 +34,7 @@ fn main() {
 
     let config_dir = config::config_dir();
     let presets = config::list_presets(&config_dir);
-    let cli::Args { path, bench, preset, new_window, add } = match cli::parse(std::env::args().skip(1), &presets) {
+    let cli::Args { path, bench, preset, new_window, add, install } = match cli::parse(std::env::args().skip(1), &presets) {
         cli::Cli::Run(args) => args,
         cli::Cli::Exit { text, code } => {
             if code == 0 {
@@ -44,6 +45,11 @@ fn main() {
             std::process::exit(code);
         }
     };
+
+    // feather --install NAME: in the terminal, then done.
+    if let Some(name) = install {
+        std::process::exit(install_from_terminal(&name));
+    }
 
     // Feather already runs with this config and preset: it opens the path
     // (its window comes to the front) and this launch is done.
@@ -97,6 +103,30 @@ fn main() {
         })
         .detach();
     });
+}
+
+/// Installs a language server or tool where Feather looks for them.
+fn install_from_terminal(name: &str) -> i32 {
+    let names: Vec<&str> = lsp::servers::SERVERS.iter().map(|s| s.name).collect();
+    let Some(spec) = lsp::servers::spec_by_name(name) else {
+        eprintln!("feather : « {name} » inconnu ; au choix : {}", names.join(", "));
+        return 2;
+    };
+    let Some(dir) = lsp::servers::servers_dir() else {
+        eprintln!("feather : pas de dossier de données");
+        return 1;
+    };
+    println!("Installation de {name} ({}) dans {}…", spec.size, dir.display());
+    match lsp::install::install(&dir, spec) {
+        Ok(installed) => {
+            println!("{name} {} installé : {}", installed.version, installed.command.display());
+            0
+        }
+        Err(e) => {
+            eprintln!("feather : installation de {name} impossible : {e}");
+            1
+        }
+    }
 }
 
 /// The open windows and their workspaces.

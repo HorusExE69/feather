@@ -61,7 +61,29 @@ pub const SERVERS: &[ServerSpec] = &[
         settings: "{}",
         size: "≈ 10 Mo",
     },
+    // Not a server: a tool, for the pytypes extension (adds the obvious
+    // type annotations to a Python file).
+    ServerSpec {
+        name: "autotyping",
+        command: "autotyping",
+        args: &[],
+        languages: &[],
+        triggers: &[],
+        recipe: Recipe::Pip { package: "autotyping" },
+        settings: "{}",
+        // Measured: 30 MB on disk, its Python environment included.
+        size: "≈ 3 Mo, 30 Mo installé",
+    },
 ];
+
+/// A program an extension asks for by name (`feather.find`): the copy
+/// Feather installed, or one in the PATH.
+pub fn find_tool(name: &str) -> Option<PathBuf> {
+    match spec_by_name(name) {
+        Some(spec) => find_command_in(servers_dir().as_deref(), spec),
+        None => path_candidates(name).into_iter().find(|p| is_executable(p)),
+    }
+}
 
 pub fn spec_for(language: &str) -> Option<&'static ServerSpec> {
     SERVERS.iter().find(|s| s.languages.contains(&language))

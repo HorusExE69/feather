@@ -60,7 +60,7 @@ Feather parle aux serveurs de langage : erreurs soulignées en direct, autocompl
 | Python | `basedpyright-langserver` |
 | Shell | `bash-language-server` |
 
-**Les serveurs s'installent tout seuls, sans sudo**, au premier fichier de leur langage : la barre d'état affiche « Installation de clangd… », puis le fichier en cours reçoit son serveur sans rien rouvrir. Ils vont dans `~/.local/share/feather/servers/` (clangd : 120 Mo téléchargés depuis ses versions GitHub, 225 Mo installés ; basedpyright : par pip, dans un environnement Python à lui, avec son propre Node ; bash-language-server : par npm, il faut Node 18 ou plus, or les postes 42 ont Node 12). Réglages → Serveurs de langage les installe, met à jour ou supprime, et `[lsp] auto_install` choisit : `"always"` (par défaut), `"ask"` (seulement quand tu le demandes : palette → « Installer un serveur de langage ») ou `"never"`. Un serveur déjà présent sur le système (dans le `PATH`) sert aussi. Feather télécharge avec le `curl` du système et décompresse avec `unzip` (`tar` sous Windows). Pour clangd, sans `compile_commands.json`, Feather ajoute `-Wall -Wextra` et les dossiers `include/`, `includes/`, `inc/` du projet (aussi un niveau plus bas, comme `libft/includes`) ; il n'écrit pas d'index dans le projet et n'ajoute jamais d'`#include` tout seul. La sortie d'erreur de chaque serveur va dans `~/.local/state/feather/logs/`.
+**Les serveurs s'installent tout seuls, sans sudo**, au premier fichier de leur langage : la barre d'état affiche « Installation de clangd… », puis le fichier en cours reçoit son serveur sans rien rouvrir. Ils vont dans `~/.local/share/feather/servers/` (clangd : 120 Mo téléchargés depuis ses versions GitHub, 225 Mo installés ; basedpyright : par pip, dans un environnement Python à lui, avec son propre Node ; bash-language-server : par npm, il faut Node 18 ou plus, or les postes 42 ont Node 12). Réglages → Serveurs de langage les installe, met à jour ou supprime, et `[lsp] auto_install` choisit : `"always"` (par défaut), `"ask"` (seulement quand tu le demandes : palette → « Installer un serveur de langage ») ou `"never"`. Un serveur déjà présent sur le système (dans le `PATH`) sert aussi. Depuis le terminal : `feather --install clangd` (ou `basedpyright`, `bash-language-server`, `autotyping`). Feather télécharge avec le `curl` du système et décompresse avec `unzip` (`tar` sous Windows). Pour clangd, sans `compile_commands.json`, Feather ajoute `-Wall -Wextra` et les dossiers `include/`, `includes/`, `inc/` du projet (aussi un niveau plus bas, comme `libft/includes`) ; il n'écrit pas d'index dans le projet et n'ajoute jamais d'`#include` tout seul. La sortie d'erreur de chaque serveur va dans `~/.local/state/feather/logs/`.
 
 **Erreurs hors de l'écran.** Une flèche ▲ en haut de l'éditeur pour chaque erreur (rouge) ou avertissement (jaune) au-dessus de ce qui est affiché, ▼ en bas pour ceux en dessous ; plus elle est à droite, plus l'erreur est loin. Survol : la ligne ; en tenant `alt` : le message ; clic : on y va. `F8` / `shift-F8` vont à l'erreur suivante / précédente. Pour les masquer : palette → « Afficher ou masquer les flèches d'erreurs », Réglages → Éditeur, ou `[editor] error_arrows = false`.
 
@@ -68,18 +68,21 @@ Python : basedpyright est réglé au niveau « standard » (celui de pyright, pr
 
 ## Extensions (Lua)
 
-Fournies avec Feather (Réglages → Extensions pour les couper) :
+Les extensions ont leur onglet, **Extensions** (`ctrl-shift-x`, ou la palette) : chacune avec sa description, ses commandes et leurs touches, son erreur éventuelle, et un bouton pour la couper (`[extensions] disabled` dans `settings.toml`).
+
+Fournies avec Feather :
 
 | Extension | Ce qu'elle fait |
 |---|---|
 | `header42` | `ctrl-alt-h` ajoute le header 42 (ou le remet à jour) en C, C++, Python, shell et Makefile ; « Updated » se met à jour quand tu enregistres un fichier modifié. Login : `$USER`, mail : `$MAIL` (sinon `login@student.42.fr`). |
 | `norminette` | Dans un `.c` ou un `.h` qui a un header 42, la norme vérifiée à l'ouverture et à chaque enregistrement, ses erreurs soulignées. Palette : « Norminette : vérifier le fichier » (sur n'importe quel fichier). Ne fait rien si norminette n'est pas installée. |
 | `lines42` | Dans un fichier qui a un header 42, les fonctions de plus de 25 lignes signalées à leur nom. Palette : « Lignes par fonction » donne le compte de chacune. |
+| `pytypes` | Python : « Python : ajouter les types » ajoute les annotations qui ne peuvent pas être fausses (`-> None`, les retours simples, `verbose: bool = False`…), « (plus agressif) » devine aussi d'après les noms ; `ctrl-z` annule. « Python : types à chaque enregistrement » le fait comme un formateur (coupé par défaut ; activé jusqu'à la fermeture). S'appuie sur autotyping : `feather --install autotyping` (3 Mo, 30 Mo installé). |
 | `verdant` | Le thème Verdant. |
 
 Seuls les fichiers qui ont un header 42 sont vérifiés tout seuls : un projet C qui n'est pas de 42 n'est pas couvert d'erreurs de norme.
 
-Une extension est un fichier Lua dans le dossier `extensions/` de la config : `extensions/nom.lua`, ou `extensions/nom/init.lua` (avec ses thèmes dans `extensions/nom/themes/*.toml`). Elle est rechargée dès que tu l'enregistres. Réglages → Extensions les liste, avec leur description, leurs commandes, leur erreur éventuelle, et un bouton pour les couper (`[extensions] disabled` dans `settings.toml`). Le thème Verdant est la première extension fournie : coupée, il disparaît de la liste des thèmes.
+Une extension est un fichier Lua dans le dossier `extensions/` de la config : `extensions/nom.lua`, ou `extensions/nom/init.lua` (avec ses thèmes dans `extensions/nom/themes/*.toml`). Elle est rechargée dès que tu l'enregistres. L'onglet Extensions la montre. Le thème Verdant est la première extension fournie : coupée, il disparaît de la liste des thèmes.
 
 ```lua
 feather.extension { description = "Tamponne le langage du fichier" }
@@ -100,7 +103,7 @@ feather.on("save", function(ctx)
 end)
 ```
 
-Une commande reçoit `ctx` : `ctx.path`, `ctx.language`, `ctx.text`, `ctx.line`, `ctx.column` (à partir de 1), et elle demande des choses à Feather, faites quand elle a fini : `ctx:set_text(s)` (remplace tout le texte, `ctrl-z` l'annule), `ctx:insert(s)` (au curseur), `ctx:notify(s)` (barre d'état), `ctx:open(chemin, ligne)`, `ctx:run { "programme", "arg", cwd = …, done = function(ctx, r) … end }` (lancé en arrière-plan ; `r.code`, `r.stdout`, `r.stderr`), `ctx:diagnostics("source", { { line = 3, column = 5, end_column = 9, message = "…", severity = "error" }, … })` (soulignés avec les erreurs du serveur de langage ; une nouvelle liste de la même source remplace l'ancienne). Les extensions fournies (`crates/feather/extensions/*.lua`) sont de bons exemples. `feather.api` vaut 1, la version de cette API. Une erreur dans une extension s'affiche dans la barre d'état et dans Réglages → Extensions, sans rien casser d'autre ; une fonction qui tourne plus de 2 secondes est arrêtée. Les raccourcis de `keymap.toml` passent avant ceux des extensions.
+Une commande reçoit `ctx` : `ctx.path`, `ctx.language`, `ctx.text`, `ctx.line`, `ctx.column` (à partir de 1), et elle demande des choses à Feather, faites quand elle a fini : `ctx:set_text(s)` (remplace tout le texte, `ctrl-z` l'annule), `ctx:insert(s)` (au curseur), `ctx:notify(s)` (barre d'état), `ctx:open(chemin, ligne)`, `ctx:run { "programme", "arg", cwd = …, done = function(ctx, r) … end }` (lancé en arrière-plan ; `r.code`, `r.stdout`, `r.stderr`), `ctx:diagnostics("source", { { line = 3, column = 5, end_column = 9, message = "…", severity = "error" }, … })` (soulignés avec les erreurs du serveur de langage ; une nouvelle liste de la même source remplace l'ancienne). Les extensions fournies (`crates/feather/extensions/*.lua`) sont de bons exemples. `feather.find("autotyping")` donne le chemin d'un programme installé par Feather ou présent dans le `PATH` (ou `nil`). `feather.api` vaut 1, la version de cette API. Une erreur dans une extension s'affiche dans la barre d'état et dans Réglages → Extensions, sans rien casser d'autre ; une fonction qui tourne plus de 2 secondes est arrêtée. Les raccourcis de `keymap.toml` passent avant ceux des extensions.
 
 ## Personnaliser
 
