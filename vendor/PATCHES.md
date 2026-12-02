@@ -39,7 +39,27 @@ when the app asks for reduced motion (`cx.reduce_motion()`, Feather's
 **Why:** gpui-kit jumps three lines per step, which reads as jerky next to
 other editors.
 
-**The diff:** `vendor/gpui-base.patch` (all four changes).
+**Fifth change (3 December 2026):** the code editor's caret glides to a
+new place (90 ms, easing out) instead of jumping (`src/input/base/element.rs`,
+caret painting; fields `caret_glide`, `caret_target`, `painted_caret` and
+`painted_caret()` in `state.rs`). In content coordinates, so scrolling moves
+it with the text at once; a jump of more than three quarters of the view and
+several carets do not glide.
+
+**Sixth change (3 December 2026):** a side dock's extent glides (180 ms,
+easing out) when it opens, closes, or a panel moves in or out
+(`src/dock/dock_area.rs`, `render_dock`; fields `dock_glides`, `drawn`,
+`shown` and `shown_extent()`). While it glides, the content keeps its full
+extent fastened to the moving edge, like a drawer, so nothing reflows per
+frame; a dock that opens from 0 stays in the tree so its panel keeps the
+focus. Not while the user drags the dock's edge.
+
+Both use `crate::motion::TransitionState` and so stop under reduced motion.
+
+**Why:** gpui-kit has no caret or panel animation; the editor felt abrupt
+next to VSCode's smooth caret.
+
+**The diff:** `vendor/gpui-base.patch` (all six changes).
 
 **When updating gpui-kit:** copy the matching `gpui-base` from the cargo
 registry (`$CARGO_HOME/registry/src/*/gpui-base-<version>`) over

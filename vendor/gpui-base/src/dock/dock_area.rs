@@ -113,6 +113,11 @@ pub struct DockArea {
     zoomed: Option<Zoomed>,
     focus_handle: FocusHandle,
     renderer: Rc<dyn DockAreaRenderer>,
+    /// Feather: each side dock's extent glides to its new value (opened,
+    /// closed, a panel moved in or out), once the area has been drawn.
+    dock_glides: std::cell::RefCell<HashMap<DockPlacement, crate::motion::TransitionState<Pixels>>>,
+    drawn: bool,
+    shown: std::cell::RefCell<HashMap<DockPlacement, Pixels>>,
 }
 
 impl DockArea {
@@ -145,6 +150,9 @@ impl DockArea {
             zoomed: None,
             focus_handle: cx.focus_handle(),
             renderer: Rc::new(BareDockArea),
+            dock_glides: Default::default(),
+            drawn: false,
+            shown: Default::default(),
         }
     }
 
@@ -154,6 +162,12 @@ impl DockArea {
     pub fn with_renderer(mut self, renderer: Rc<dyn DockAreaRenderer>) -> Self {
         self.renderer = renderer;
         self
+    }
+
+    /// Feather: a side dock's extent as last drawn (on its way while it
+    /// glides).
+    pub fn shown_extent(&self, placement: DockPlacement) -> Option<Pixels> {
+        self.shown.borrow().get(&placement).copied()
     }
 
     pub fn id(&self) -> SharedString {
@@ -1493,7 +1507,26 @@ impl DockArea {
         } else {
             self.renderer.closed_dock_extent(placement)
         };
-        if size <= px(0.) {
+        // Feather: the extent glides (180 ms, easing out) instead of
+        // jumping; not while the user drags its edge. A dock that appears
+        // after the first frame (a panel moved to a new side) grows from 0.
+        let target = size;
+        let (glide, fresh) = {
+            let mut glides = self.dock_glides.borrow_mut();
+            let fresh = !glides.contains_key(&placement);
+            (glides.entry(placement).or_default().clone(), fresh)
+        };
+        if fresh && self.drawn {
+            glide.sample(px(0.), crate::motion::Transition::new(std::time::Duration::ZERO), window, cx);
+        }
+        let millis = if pane.dock.live_size().is_some() { 0 } else { 180 };
+        let size = glide
+            .sample(target, crate::motion::Transition::new(std::time::Duration::from_millis(millis)), window, cx)
+            .value;
+        self.shown.borrow_mut().insert(placement, size);
+        // Still drawn while it opens from 0: a focused panel left out of the
+        // tree for a frame would lose the focus.
+        if size <= px(0.) && target <= px(0.) {
             return Some(div().into_any_element());
         }
 
@@ -1507,7 +1540,19 @@ impl DockArea {
         // chrome hook, so a renderer that draws nothing at all still gets a
         // dock that is the right shape.
         let chrome = self.renderer.render_dock(&dock, content, window, cx);
-        Some(dock_frame(&dock, size).child(chrome).into_any_element())
+        if size == target {
+            return Some(dock_frame(&dock, size).child(chrome).into_any_element());
+        }
+        // Gliding: the content keeps its full extent, fastened to the moving
+        // edge like a drawer, and the frame clips it (no reflow per frame).
+        let full = if target > size { target } else { pane.dock.size().max(size) };
+        let drawer = div().absolute().flex().flex_none().map(|this| match placement {
+            DockPlacement::Left => this.flex_row().top_0().right_0().h_full().w(full),
+            DockPlacement::Right => this.flex_row().top_0().left_0().h_full().w(full),
+            DockPlacement::Bottom => this.top_0().left_0().w_full().h(full),
+            DockPlacement::Center => this,
+        });
+        Some(dock_frame(&dock, size).child(drawer.child(chrome)).into_any_element())
     }
 
     fn dock_context(&self, placement: DockPlacement, dock: &Dock) -> DockContext {
@@ -1552,7 +1597,7 @@ impl Render for DockArea {
         let area = cx.entity();
         let renderer = self.renderer.clone();
 
-        renderer
+        let element = renderer
             .frame(window, cx)
             .test_support()
             // Structure, applied after the hook and not inside it. A dock area
@@ -1598,7 +1643,9 @@ impl Render for DockArea {
                         self.render_dock(DockPlacement::Right, window, cx),
                         ParentElement::child,
                     ),
-            })
+            });
+        self.drawn = true;
+        element
     }
 }
 

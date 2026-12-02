@@ -127,7 +127,7 @@ fn appearance_page(cx: &App) -> SettingPage {
             .item(SettingItem::new("Thème", theme).description("Sombre, clair, comme le système, ou un thème (Verdant, ou les tiens dans themes/)."))
             .item(SettingItem::new("Taille du texte de l'interface", ui_size).description("Onglets, explorateur, palette."))
             .item(SettingItem::new("Opacité de la fenêtre", opacity).description("1 : opaque. En dessous, on voit à travers ; les menus et la palette restent opaques."))
-            .item(SettingItem::new("Animations", animations).description("Défilement fluide à la molette et transitions des menus."))
+            .item(SettingItem::new("Animations", animations).description("Curseur, ouverture des régions et défilement fluides ; transitions des menus."))
             .item(SettingItem::new("Zoom du code", zoom).description("Agrandit le texte de l'éditeur de 1 px par cran (ctrl-= / ctrl-- / ctrl-0).")),
     )
 }

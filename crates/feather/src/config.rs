@@ -421,7 +421,7 @@ zoom = 0
 # Transparence de la fenêtre : de 0.2 (très transparente) à 1 (opaque). Les
 # menus et la palette restent opaques.
 # opacity = 0.9
-# Animations (défilement fluide à la molette, transitions des menus) : false
+# Animations (curseur, régions et défilement fluides, transitions des menus) : false
 # pour tout couper.
 # animations = false
 

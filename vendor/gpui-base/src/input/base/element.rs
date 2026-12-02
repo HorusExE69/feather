@@ -4317,13 +4317,44 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             }
 
             // Paint blinking cursors (shared blink state for all carets)
-            if focused && show_cursor {
-                for cursor_info in prepaint.cursor_infos_with_scroll() {
+            let carets = prepaint.cursor_infos_with_scroll();
+            // Feather: a lone caret glides to its new place (about 90 ms,
+            // easing out) instead of jumping; in content coordinates, so
+            // scrolling moves it with the text at once. A far jump (a page,
+            // the end of the file) and several carets do not glide.
+            let anchor = input_bounds.origin + prepaint.cursor_scroll_offset;
+            let mut glided = None;
+            if focused && carets.len() == 1 {
+                let caret = carets[0].bounds;
+                let target = Bounds::new(caret.origin - anchor, caret.size);
+                let (glide, previous) = {
+                    let state = self.state.read(cx);
+                    (state.caret_glide.clone(), state.caret_target)
+                };
+                let far = previous.is_none_or(|previous| {
+                    let d = previous.origin - target.origin;
+                    f32::from(d.y.abs()) > f32::from(input_bounds.size.height) * 0.75
+                        || f32::from(d.x.abs()) > f32::from(input_bounds.size.width) * 0.75
+                });
+                let millis = if far { 0 } else { 90 };
+                let policy = crate::motion::Transition::new(std::time::Duration::from_millis(millis));
+                let value = glide.sample(target, policy, window, cx).value;
+                let moving = value != target;
+                glided = Some((Bounds::new(value.origin + anchor, value.size), moving));
+                self.state.update(cx, |state, _| state.caret_target = Some(target));
+            }
+            if focused && (show_cursor || glided.is_some_and(|(_, moving)| moving)) {
+                for cursor_info in &carets {
+                    let caret = glided.map_or(cursor_info.bounds, |(caret, _)| caret);
                     window.paint_quad(fill(
-                        snap_caret_to_device_pixels(cursor_info.bounds, window.scale_factor()),
+                        snap_caret_to_device_pixels(caret, window.scale_factor()),
                         editor_style.caret,
                     ));
                 }
+            }
+            let painted = glided.map(|(caret, _)| caret).or(carets.first().map(|c| c.bounds));
+            if self.state.read(cx).painted_caret != painted {
+                self.state.update(cx, |state, _| state.painted_caret = painted);
             }
 
             cursor_row_y

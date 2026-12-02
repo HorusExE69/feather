@@ -586,6 +586,12 @@ pub struct InputBaseState<M: InputModeKind> {
     /// Feather: a mouse wheel's smooth scroll, its target and the task
     /// gliding there.
     pub(super) smooth_scroll: Option<(f64, gpui::Task<()>)>,
+    /// Feather: the caret glides to a new place (content coordinates), and
+    /// where it was last asked to go.
+    pub(super) caret_glide: crate::motion::TransitionState<Bounds<Pixels>>,
+    pub(super) caret_target: Option<Bounds<Pixels>>,
+    /// Feather: where the caret was last painted (window coordinates).
+    pub(super) painted_caret: Option<Bounds<Pixels>>,
 
     context_menu_handler: Option<
         Rc<dyn Fn(NativeMenu, InputContextMenuCapabilities, Point<Pixels>, &mut Window, &mut App)>,
@@ -1077,6 +1083,9 @@ impl<M: InputModeKind> InputBaseState<M> {
             scrollbar_renderer: None,
             diagnostic_popover: None,
             smooth_scroll: None,
+            caret_glide: Default::default(),
+            caret_target: None,
+            painted_caret: None,
             context_menu_handler: None,
             pending_context_menu: None,
             context_menu_offset: None,
@@ -3771,6 +3780,12 @@ impl<M: InputModeKind> InputBaseState<M> {
     }
 
     /// Authoritative vertical scroll offset in `f64` pixels (`<= 0.0`).
+    /// Where the caret was last painted, in window coordinates (Feather:
+    /// it glides, so this is on its way between two places).
+    pub fn painted_caret(&self) -> Option<Bounds<Pixels>> {
+        self.painted_caret
+    }
+
     pub fn scroll_y_f64(&self) -> f64 {
         self.effective_scroll_y_f64()
     }

@@ -3518,6 +3518,80 @@ while True:
     }
 
     #[gpui_kit::test]
+    fn the_caret_glides_and_follows_the_text_when_scrolling(cx: &mut TestAppContext) {
+        let dir = project("caret");
+        let long: String = (0..400).map(|i| format!("int line_{i};\n")).collect();
+        std::fs::write(dir.join("long.c"), long).unwrap();
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("long.c"), window, cx)));
+        cx.run_until_parked();
+        let state = cx.update(|_, cx| workspace.read(cx).editor_of_path(&dir.join("long.c"), cx).unwrap().read(cx).state.clone());
+        let caret = |cx: &mut VisualTestContext| cx.update(|_, cx| state.read(cx).painted_caret()).expect("a caret");
+        // A test window draws only when asked: one frame after the clock moves.
+        let at = |ms: u64, cx: &mut VisualTestContext| {
+            cx.executor().advance_clock(std::time::Duration::from_millis(ms));
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+        };
+        let settle = |cx: &mut VisualTestContext| at(300, cx);
+        settle(cx);
+        let start = caret(cx);
+        cx.simulate_keystrokes("down down down");
+        at(30, cx);
+        let midway = caret(cx);
+        settle(cx);
+        let end = caret(cx);
+        let cursor = cx.update(|_, cx| state.read(cx).cursor_position());
+        assert!(end.origin.y > start.origin.y, "it went down: {start:?} {end:?} {cursor:?} focus {}", focused(&workspace, cx));
+        assert!(midway.origin.y > start.origin.y && midway.origin.y < end.origin.y, "on its way: {midway:?}");
+        // Scrolling moves it with its line at once (animations off for the
+        // scroll itself, so that only the caret could lag).
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        let size = cx.update(|window, _| window.viewport_size());
+        cx.simulate_event(gpui_kit::ScrollWheelEvent {
+            position: gpui_kit::point(size.width * 0.6, size.height * 0.3),
+            delta: gpui_kit::ScrollDelta::Lines(gpui_kit::point(0., -1.)),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| cx.set_reduce_motion(false));
+        let scrolled = cx.update(|_, cx| state.read(cx).scroll_y_f64()) as f32;
+        assert!(scrolled != 0.);
+        assert!((f32::from(caret(cx).origin.y) - (f32::from(end.origin.y) + scrolled)).abs() < 1., "moved with the text");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_moved_terminal_slides_into_its_new_side(cx: &mut TestAppContext) {
+        let (workspace, cx) = open(cx);
+        let at = |ms: u64, cx: &mut VisualTestContext| {
+            cx.executor().advance_clock(std::time::Duration::from_millis(ms));
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+        };
+        let shown = |side, cx: &mut VisualTestContext| {
+            cx.update(|_, cx| workspace.read(cx).dock.read(cx).shown_extent(side)).unwrap_or(px(0.))
+        };
+        at(300, cx);
+        let bottom = shown(DockPlacement::Bottom, cx);
+        assert!(bottom > px(100.), "the terminal's region: {bottom:?}");
+        cx.update(|window, cx| workspace.read(cx).terminal.focus_handle(cx).focus(window, cx));
+        cx.simulate_keystrokes("ctrl-shift-right");
+        at(40, cx);
+        let (right, left_behind) = (shown(DockPlacement::Right, cx), shown(DockPlacement::Bottom, cx));
+        assert!(right > px(0.) && right < px(320.), "on its way in: {right:?}");
+        assert!(left_behind < bottom, "the old region closes: {left_behind:?}");
+        at(300, cx);
+        assert_eq!(shown(DockPlacement::Right, cx), px(320.));
+        assert!(shown(DockPlacement::Bottom, cx) < px(40.), "closed (a strip at most)");
+        // Animations off: at once.
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        cx.simulate_keystrokes("ctrl-shift-down");
+        at(0, cx);
+        assert_eq!(shown(DockPlacement::Right, cx).min(px(40.)), shown(DockPlacement::Right, cx), "closed at once");
+    }
+
+    #[gpui_kit::test]
     fn dropping_a_file_on_another_puts_it_before(cx: &mut TestAppContext) {
         let dir = project("order");
         let (workspace, cx) = open_in(dir.clone(), cx);
