@@ -23,6 +23,8 @@ feather mon-projet/    # un dossier, un fichier, ou rien pour le dossier courant
 | `ctrl-shift-←` `→` `↓` | envoyer le panneau actif (terminal ou fichiers) à gauche, à droite, en bas |
 | `ctrl-shift-↑` | envoyer le panneau actif au centre, en onglet à côté de l'éditeur |
 | `ctrl-shift-v` | coller dans le terminal |
+| `ctrl-shift-f` | chercher dans tout le projet : les lignes trouvées, fichier par fichier ; un clic ouvre le fichier sur l'occurrence sélectionnée. La casse compte seulement si la recherche a une majuscule ; le mot sélectionné est repris |
+| `ctrl-k z` | mode zen : le code seul (ni liste de fichiers, ni terminal, ni barre d'état) ; rappuyer remet tout |
 | `tab` | dans le terminal, la complétion du shell ; dans la palette (`ctrl-p`, `ctrl-shift-p`), résultat suivant (`shift-tab` : précédent) |
 | `ctrl-tab` / `ctrl-shift-tab` | fichier ouvert suivant / précédent dans la zone de code actuelle (aussi `ctrl-pagedown` / `ctrl-pageup`) |
 | `ctrl-w` | fermer l'onglet du fichier (enregistré avant fermeture ; dans le terminal, `ctrl-w` reste au shell) |
@@ -46,6 +48,10 @@ Dans l'éditeur, les raccourcis d'édition de VSCode :
 La fenêtre a une seule barre fine en haut (nom du projet et boutons de fenêtre, à la place de la barre du système) et une barre d'état en bas : branche git, langage du fichier, ligne et colonne du curseur.
 
 Dans l'explorateur : un clic sur un dossier le déplie, un clic sur un fichier l'ouvre dans un onglet. Au clavier, `↑` `↓` pour se déplacer, `→` pour déplier, `←` pour replier ou remonter, `Entrée` pour ouvrir. Un `●` dans l'onglet signale un fichier pas encore enregistré.
+
+**Marques git.** Dans la marge, un trait vert pour les lignes ajoutées depuis le dernier commit, bleu pour les lignes modifiées, rouge là où des lignes ont été supprimées. Mis à jour à l'ouverture, à chaque enregistrement (la sauvegarde automatique le rend presque immédiat) et après un commit ou un `git add`.
+
+**Transparence.** `[ui] opacity` (Réglages → Apparence) : de 0.2 à 1 (opaque, par défaut). En dessous de 1, on voit à travers la fenêtre ; les menus et la palette restent opaques. La valeur s'applique à l'ouverture d'une fenêtre (une fenêtre opaque ne peut pas devenir transparente ensuite sous Linux) ; à l'écran, 0.6 donne à peu près 0.7.
 
 **Split.** Chaque zone de code a ses onglets ; un fichier ouvert (`ctrl-p`, l'explorateur) va dans la zone où tu travailles. Fermer le dernier fichier d'une zone la ferme. Le trait entre deux zones se tire à la souris, et un onglet se glisse vers une autre zone ou vers le bord d'une zone pour en créer une. Un même fichier n'est affiché que dans une zone à la fois.
 

@@ -106,6 +106,10 @@ pub struct EditorPanel {
     left_edge: Rc<Cell<Option<Pixels>>>,
     _changes: Subscription,
     _redraw: Subscription,
+    /// The gutter's marks of what changed since the last commit.
+    git_marks: Option<gpui_kit::component::input::GutterDecorationCollection>,
+    /// The last changes shown, to redraw them only when they change.
+    git_changes: Vec<crate::git_marks::Change>,
 }
 
 /// Tree-sitter language for a file.
@@ -173,6 +177,8 @@ impl EditorPanel {
                 left_edge: Rc::default(),
                 _changes: changes,
                 _redraw: redraw,
+                git_marks: None,
+                git_changes: Vec::new(),
             }
         })
     }
@@ -300,6 +306,62 @@ impl EditorPanel {
             s.set_selected_range(start + typed.len()..start + typed.len() + len, cx);
         });
         true
+    }
+
+    /// Shows what changed since the last commit in the gutter: green added,
+    /// blue changed, red where lines were removed.
+    pub fn set_git_changes(&mut self, changes: Vec<crate::git_marks::Change>, cx: &mut Context<Self>) {
+        use crate::git_marks::Kind;
+        use gpui_kit::component::input::GutterDecoration;
+        if changes == self.git_changes && self.git_marks.is_some() {
+            return;
+        }
+        let theme = cx.theme();
+        let (added, changed, removed) = (theme.success, theme.info, theme.danger);
+        let text = self.state.read(cx).text().clone();
+        let lines = text.lines_len();
+        let marks: Vec<GutterDecoration> = changes
+            .iter()
+            .filter(|c| c.lines.start >= 1 && c.lines.start <= lines)
+            .map(|c| {
+                let first = c.lines.start - 1;
+                let last = (c.lines.end - 1).clamp(c.lines.start, lines) - 1;
+                let range = text.line_start_offset(first)..text.line_end_offset(last);
+                let color = match c.kind {
+                    Kind::Added => added,
+                    Kind::Changed => changed,
+                    Kind::Removed => removed,
+                };
+                GutterDecoration::new(range).with_color(color)
+            })
+            .collect();
+        match &self.git_marks {
+            Some(collection) => collection.set(marks, cx),
+            None => {
+                let collection = self.state.update(cx, |s, cx| s.create_gutter_decorations_collection(marks, cx));
+                self.git_marks = Some(collection);
+            }
+        }
+        self.git_changes = changes;
+    }
+
+    /// Selects columns (in characters) of a line (from 1) and scrolls there.
+    pub fn select_at(&mut self, line: usize, columns: std::ops::Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        let at = |character: usize| gpui_kit::base::input::Position { line: line.saturating_sub(1) as u32, character: character as u32 };
+        self.state.update(cx, |s, cx| {
+            s.set_cursor_position(at(columns.start), window, cx);
+            let start = s.text().position_to_offset(&at(columns.start));
+            let end = s.text().position_to_offset(&at(columns.end));
+            s.set_selected_range(start..end, cx);
+        });
+    }
+
+    /// The selected text, when it is on one line (to search for it).
+    pub fn selected_word(&self, cx: &App) -> Option<String> {
+        let state = self.state.read(cx);
+        let range = state.selected_range();
+        let text = state.text().slice(range).to_string();
+        (!text.is_empty() && !text.contains('\n')).then_some(text)
     }
 
     /// Types `text` at the cursor (over the selection).

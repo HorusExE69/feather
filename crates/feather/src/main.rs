@@ -13,11 +13,14 @@ mod explorer;
 mod extensions;
 mod extensions_page;
 mod fuzzy;
+mod git_marks;
 mod instance;
 mod lsp;
 mod palette;
 mod perf;
 mod problems;
+mod search;
+mod search_panel;
 mod session;
 mod settings_page;
 mod skin;
@@ -203,6 +206,11 @@ fn open_window_on(path: Option<PathBuf>, bench: bool, with_session: bool, cx: &m
     options.app_id = Some("feather".into());
     // Without this, the desktop keeps drawing its own title bar above ours.
     options.window_decorations = Some(WindowDecorations::Client);
+    // [ui] opacity: a see-through window has to be made so (on X11, it
+    // cannot become one later).
+    if cx.global::<config::Settings>().ui.opacity.is_some_and(|o| o < 1.) {
+        options.window_background = WindowBackgroundAppearance::Transparent;
+    }
     let opened = gpui_kit::open_window(options, cx, move |window, cx| {
         let workspace = cx.new(|cx| workspace::Workspace::new(path, bench, window, cx));
         if !with_session {

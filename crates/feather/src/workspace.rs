@@ -78,6 +78,8 @@ actions!(
         InstallLanguageServer,
         ToggleErrorArrows,
         OpenExtensions,
+        SearchProject,
+        ToggleZen,
     ]
 );
 
@@ -165,6 +167,10 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-p", OpenFileFinder, None),
         KeyBinding::new("ctrl-,", OpenSettings, None),
         KeyBinding::new("ctrl-shift-x", OpenExtensions, None),
+        KeyBinding::new("ctrl-shift-f", SearchProject, None),
+        // Zen: the code alone. Both forms, for who keeps ctrl down.
+        KeyBinding::new("ctrl-k z", ToggleZen, None),
+        KeyBinding::new("ctrl-k ctrl-z", ToggleZen, None),
         // Zoom every text, like VSCode; ctrl-+ is ctrl-shift-= on most layouts.
         KeyBinding::new("ctrl-=", ZoomIn, None),
         KeyBinding::new("ctrl-+", ZoomIn, None),
@@ -271,6 +277,10 @@ pub struct Workspace {
     settings_page: Option<Entity<SettingsPanel>>,
     /// The Extensions tab, likewise.
     extensions_page: Option<Entity<crate::extensions_page::ExtensionsPanel>>,
+    /// The project search tab, likewise.
+    search_page: Option<Entity<crate::search_panel::SearchPanel>>,
+    /// Zen mode: the regions that were open before it, to open them again.
+    zen: Option<Vec<DockPlacement>>,
     /// The tab mode, shared with the skin (which hides the code's tab bars in
     /// collapsed mode and draws its own in compact mode).
     tab_mode: Rc<Cell<config::TabMode>>,
@@ -351,6 +361,8 @@ impl Workspace {
             palette_question: None,
             settings_page: None,
             extensions_page: None,
+            search_page: None,
+            zen: None,
             tab_mode,
             strip_hovered: false,
             strip_flash_until: None,
@@ -636,6 +648,7 @@ impl Workspace {
     /// changes it). Reading .git/HEAD is a tiny file read.
     fn watch_git_branch(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
+            let mut index_seen = None;
             loop {
                 cx.background_executor().timer(std::time::Duration::from_secs(3)).await;
                 let alive = this.update(cx, |this: &mut Self, cx| {
@@ -643,6 +656,16 @@ impl Workspace {
                     if branch != this.git_branch {
                         this.git_branch = branch;
                         cx.notify();
+                    }
+                    // A commit, an add, a checkout: the gutter's marks again.
+                    let index = git_index_time(&this.project_dir);
+                    if index != index_seen {
+                        if index_seen.is_some() {
+                            for editor in this.editors.clone() {
+                                this.refresh_git_marks(&editor, cx);
+                            }
+                        }
+                        index_seen = index;
                     }
                 });
                 if alive.is_err() {
@@ -759,6 +782,73 @@ impl Workspace {
         self.reveal(page, DockPlacement::Center, window, cx);
     }
 
+    /// ctrl-k z: the code alone (no file list, terminal nor status bar), or
+    /// everything back as it was.
+    fn toggle_zen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let sides = [DockPlacement::Left, DockPlacement::Right, DockPlacement::Bottom];
+        match self.zen.take() {
+            Some(open) => {
+                self.dock.update(cx, |d, cx| {
+                    for side in open {
+                        if d.has_dock(side) && !d.is_dock_open(side) {
+                            d.toggle_dock(side, window, cx);
+                        }
+                    }
+                });
+            }
+            None => {
+                let open: Vec<DockPlacement> = {
+                    let d = self.dock.read(cx);
+                    sides.into_iter().filter(|s| d.has_dock(*s) && d.is_dock_open(*s)).collect()
+                };
+                self.dock.update(cx, |d, cx| {
+                    for side in &open {
+                        d.toggle_dock(*side, window, cx);
+                    }
+                });
+                self.zen = Some(open);
+            }
+        }
+        self.focus_editor(window, cx);
+        cx.notify();
+    }
+
+    /// ctrl-shift-f: the project search, opened or shown, the field focused
+    /// (with the selected word in it, if any).
+    fn open_search_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_bubbles(cx);
+        let word = self.current_editor(window, cx).and_then(|e| e.read(cx).selected_word(cx));
+        let roots = self.explorer.read(cx).roots().to_vec();
+        let open = self.search_page.clone().filter(|p| self.dock.read(cx).panel(PanelId::from(p.entity_id())).is_some());
+        let page = match open {
+            Some(page) => page,
+            None => {
+                let page = crate::search_panel::SearchPanel::new(roots.clone(), window, cx);
+                let events = cx.subscribe_in(&page, window, |this, _, event: &crate::search_panel::SearchEvent, window, cx| {
+                    let crate::search_panel::SearchEvent::Open { path, line, columns } = event;
+                    this.open_file(path.clone(), window, cx);
+                    if let Some(editor) = this.editor_of_path(path, cx) {
+                        editor.update(cx, |e, cx| e.select_at(*line, columns.clone(), window, cx));
+                    }
+                });
+                self._subscriptions.push(events);
+                self.dock.update(cx, |d, cx| {
+                    d.add_panel_view(panel_handle(page.clone()), DockPlacement::Center, None, window, cx)
+                });
+                self.search_page = Some(page.clone());
+                page
+            }
+        };
+        self.reveal(page.clone(), DockPlacement::Center, window, cx);
+        page.update(cx, |p, cx| {
+            p.set_roots(roots);
+            if let Some(word) = word {
+                p.set_query(&word, window, cx);
+            }
+            p.focus_field(window, cx);
+        });
+    }
+
     /// ctrl-shift-x: the Extensions tab, opened or shown.
     fn open_extensions_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dismiss_bubbles(cx);
@@ -870,12 +960,16 @@ impl Workspace {
         // Extensions: "save" after each write, "open" now.
         let saved = cx.subscribe_in(&editor, window, |this, editor, event: &editor_panel::EditorEvent, window, cx| {
             match event {
-                editor_panel::EditorEvent::Saved => this.fire_extension_event("save", editor.clone(), window, cx),
+                editor_panel::EditorEvent::Saved => {
+                    this.fire_extension_event("save", editor.clone(), window, cx);
+                    this.refresh_git_marks(editor, cx);
+                }
             }
         });
         self._subscriptions.push(saved);
         if editor.read(cx).path().is_some() {
             self.fire_extension_event("open", editor.clone(), window, cx);
+            self.refresh_git_marks(&editor, cx);
         }
         self.active_editor = Some(editor.clone());
         let path = editor.read(cx).path().map(Path::to_path_buf);
@@ -1373,6 +1467,19 @@ impl Workspace {
         self.reveal(terminal, self.terminal_at, window, cx);
     }
 
+    /// Recomputes an editor's gutter marks (git diff, off the interface's
+    /// thread).
+    fn refresh_git_marks(&mut self, editor: &Entity<EditorPanel>, cx: &mut Context<Self>) {
+        let Some(path) = editor.read(cx).path().map(Path::to_path_buf) else { return };
+        let editor = editor.downgrade();
+        let computing = cx.background_spawn(async move { crate::git_marks::changes(&path) });
+        cx.spawn(async move |_, cx| {
+            let changes = computing.await.unwrap_or_default();
+            editor.update(cx, |e, cx| e.set_git_changes(changes, cx)).ok();
+        })
+        .detach();
+    }
+
     /// The editor with the focus, or the last one used.
     fn current_editor(&self, window: &Window, cx: &App) -> Option<Entity<EditorPanel>> {
         self.editors
@@ -1527,6 +1634,8 @@ impl Workspace {
             c("Sélectionner l'occurrence suivante", Box::new(SelectNextOccurrence)),
             c("Ouvrir les réglages", Box::new(OpenSettings)),
             c("Extensions", Box::new(OpenExtensions)),
+            c("Chercher dans le projet", Box::new(SearchProject)),
+            c("Mode zen (le code seul)", Box::new(ToggleZen)),
             c("Ouvrir settings.toml", Box::new(OpenSettingsFile)),
             c("Ouvrir les raccourcis (keymap.toml)", Box::new(OpenKeymap)),
             c("Créer un preset", Box::new(CreatePreset)),
@@ -1689,11 +1798,14 @@ impl Render for Workspace {
         let title = TitleBar::new().child(div().text_xs().text_color(muted).child(self.project_name.clone()));
         let status_bar = self.render_status_bar(cx);
         let tab_strip = self.render_tab_strip(cx);
+        // [ui] opacity: the window's one background, under everything.
+        let tint = cx.try_global::<config::WindowTint>().and_then(|t| t.0);
 
         div()
             .size_full()
             .flex()
             .flex_col()
+            .when_some(tint, |d, tint| d.bg(tint))
             .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| {
                 this.toggle_terminal(window, cx)
             }))
@@ -1741,6 +1853,8 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ResetZoom, _, cx| this.zoom(None, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings_page(window, cx)))
             .on_action(cx.listener(|this, _: &OpenExtensions, window, cx| this.open_extensions_page(window, cx)))
+            .on_action(cx.listener(|this, _: &SearchProject, window, cx| this.open_search_page(window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleZen, window, cx| this.toggle_zen(window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettingsFile, window, cx| {
                 this.open_file(config::config_dir().join("settings.toml"), window, cx)
             }))
@@ -1764,7 +1878,8 @@ impl Render for Workspace {
             }))
             .child(title)
             .child(div().relative().flex_1().min_h_0().child(self.dock.clone()).children(tab_strip))
-            .child(status_bar)
+            // Zen mode: no status bar either.
+            .when(self.zen.is_none(), |d| d.child(status_bar))
             .children(self.palette.as_ref().map(|(palette, _, _)| {
                 // A click outside closes it; the palette sits near the top.
                 div()
@@ -1792,6 +1907,18 @@ impl Render for Workspace {
 
 /// The current git branch of the project (or the short commit when
 /// detached), found by walking up to the .git folder.
+/// When the repository's index last changed (commits, adds, checkouts).
+fn git_index_time(dir: &Path) -> Option<std::time::SystemTime> {
+    let mut current = Some(dir);
+    while let Some(d) = current {
+        if let Ok(meta) = std::fs::metadata(d.join(".git").join("index")) {
+            return meta.modified().ok();
+        }
+        current = d.parent();
+    }
+    None
+}
+
 fn git_branch(dir: &Path) -> Option<SharedString> {
     let dir = dir.canonicalize().ok()?;
     let git = dir.ancestors().map(|d| d.join(".git")).find(|g| g.exists())?;
@@ -3274,6 +3401,68 @@ while True:
     }
 
     #[gpui_kit::test]
+    fn ctrl_shift_f_searches_the_project_and_opens_a_match(cx: &mut TestAppContext) {
+        let dir = project("search");
+        std::fs::write(dir.join("src/util.c"), "int\tft_util(void)\n{\n\treturn (ft_magic());\n}\n").unwrap();
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.simulate_keystrokes("ctrl-shift-f");
+        cx.run_until_parked();
+        let page = cx.update(|_, cx| workspace.read(cx).search_page.clone()).expect("opened");
+        cx.simulate_input("ft_magic");
+        cx.executor().advance_clock(std::time::Duration::from_millis(200));
+        cx.run_until_parked();
+        let found = cx.update(|_, cx| page.read(cx).results.clone());
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].relative.as_str(), found[0].lines[0].line), ("src/util.c", 3));
+        let columns = found[0].lines[0].columns.clone();
+        cx.update(|_, cx| {
+            page.update(cx, |_, cx| {
+                cx.emit(crate::search_panel::SearchEvent::Open { path: found[0].path.clone(), line: 3, columns })
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(focused_file(&workspace, cx).as_deref(), Some("util.c"));
+        let selected = cx.update(|_, cx| {
+            let e = workspace.read(cx).editor_of_path(&dir.join("src/util.c"), cx).unwrap();
+            let s = e.read(cx).state.read(cx);
+            s.text().slice(s.selected_range()).to_string()
+        });
+        assert_eq!(selected, "ft_magic", "the match is selected");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn ctrl_k_z_leaves_the_code_alone_and_brings_everything_back(cx: &mut TestAppContext) {
+        let (workspace, cx) = open(cx);
+        assert!(region_is_open(&workspace, DockPlacement::Left, cx) && region_is_open(&workspace, DockPlacement::Bottom, cx));
+        cx.simulate_keystrokes("ctrl-k z");
+        cx.run_until_parked();
+        assert!(!region_is_open(&workspace, DockPlacement::Left, cx) && !region_is_open(&workspace, DockPlacement::Bottom, cx));
+        assert_eq!(focused(&workspace, cx), "editor");
+        cx.simulate_keystrokes("ctrl-k ctrl-z");
+        cx.run_until_parked();
+        assert!(region_is_open(&workspace, DockPlacement::Left, cx) && region_is_open(&workspace, DockPlacement::Bottom, cx));
+    }
+
+    #[gpui_kit::test]
+    fn opacity_makes_the_surfaces_see_through(cx: &mut TestAppContext) {
+        use gpui_kit::component::ActiveTheme as _;
+        let (_workspace, cx) = open(cx);
+        let alpha = |cx: &mut VisualTestContext| cx.update(|_, cx| (cx.theme().background.a, cx.theme().popover.a));
+        assert_eq!(alpha(cx), (1., 1.));
+        cx.update(|_, cx| crate::config::set_setting(&["ui", "opacity"], toml_edit::value(0.6), cx)).unwrap();
+        cx.run_until_parked();
+        let (background, popover) = alpha(cx);
+        assert_eq!(background, 0., "the theme's background is clear: several layers paint it");
+        assert_eq!(popover, 1., "menus stay opaque");
+        let tint = cx.update(|_, cx| cx.global::<crate::config::WindowTint>().0).expect("one tint");
+        assert!((tint.a - 0.6).abs() < 0.01, "the workspace paints it once: {}", tint.a);
+        cx.update(|_, cx| crate::config::set_setting(&["ui", "opacity"], toml_edit::value(1.0), cx)).unwrap();
+        cx.run_until_parked();
+        assert_eq!(alpha(cx), (1., 1.), "opaque again");
+    }
+
+    #[gpui_kit::test]
     fn the_tab_mode_applies_from_startup(cx: &mut TestAppContext) {
         // Settings loaded before the window exists, as at a real startup.
         cx.update(|cx| {
@@ -3286,3 +3475,4 @@ while True:
         assert!(cx.update(|_, cx| workspace.read(cx).tab_mode.get() == crate::config::TabMode::Collapsed));
     }
 }
+

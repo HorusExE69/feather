@@ -522,7 +522,10 @@ impl AnsiColors {
             t.muted_foreground, t.red_light, t.green_light, t.yellow_light, t.blue_light, t.magenta_light,
             t.cyan_light, t.foreground,
         ];
-        Self { fg: t.foreground, bg: t.background, cursor: t.caret, ansi }
+        // A see-through window ([ui] opacity): the window's background shows
+        // through; painting it again here would stack it.
+        let bg = if t.background.a < 1. { gpui_kit::transparent_black() } else { t.background };
+        Self { fg: t.foreground, bg, cursor: t.caret, ansi }
     }
 
     fn color(&self, color: AnsiColor, colors: &Colors) -> Hsla {

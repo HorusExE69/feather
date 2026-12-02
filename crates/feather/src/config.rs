@@ -87,6 +87,8 @@ pub struct UiSettings {
     /// Zoom steps of the code (ctrl-= / ctrl-- / ctrl-0): each one adds 1 px
     /// to the editor's text only, kept between launches.
     pub zoom: i32,
+    /// Opacity of the window's surfaces, 0.2 to 1 (opaque when absent).
+    pub opacity: Option<f32>,
 }
 
 /// How open files are shown.
@@ -408,6 +410,9 @@ font_size = 13
 # Zoom du code (ctrl-= / ctrl-- / ctrl-0) : chaque cran ajoute 1 px au texte
 # de l'éditeur seulement (pas à l'interface ni au terminal).
 zoom = 0
+# Transparence de la fenêtre : de 0.2 (très transparente) à 1 (opaque). Les
+# menus et la palette restent opaques.
+# opacity = 0.9
 
 [tabs]
 # Onglets : "normal" (un onglet par fichier), "preview" (comme VSCode : un
@@ -760,11 +765,18 @@ pub fn reload_themes(cx: &mut App) {
     cx.global_mut::<ConfigErrors>().themes = error;
 }
 
+/// The see-through window's one background ([ui] opacity), painted by the
+/// workspace under everything; `None` when the window is opaque.
+pub struct WindowTint(pub Option<gpui_kit::Hsla>);
+
+impl Global for WindowTint {}
+
 /// Applies the theme and the fonts of the settings. With "system", the
 /// window's appearance decides (dark until there is a window).
 pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
     let settings = cx.global::<Settings>().clone();
     let system_dark = window
+        .as_ref()
         .map(|w| matches!(w.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark))
         .unwrap_or(true);
     let custom = cx.try_global::<Themes>().and_then(|t| t.find(&settings.theme)).cloned();
@@ -810,6 +822,56 @@ pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
     // Always from the theme's original size (captured at startup): starting
     // from the current one would pile every change onto the previous ones.
     theme.font_size = px(ui_size);
+
+    // Transparency: the big surfaces see-through, menus and palette not.
+    // Through Theme::update, which carries the colors over to the theme's
+    // tokens and to the base layer (editing the colors alone left them
+    // opaque there).
+    let opacity = settings.ui.opacity.unwrap_or(1.).clamp(0.2, 1.);
+    if opacity < 1. {
+        // One layer carries the opacity: the workspace paints WindowTint
+        // under everything. The theme's background (which several layers of
+        // gpui-kit paint, stacking up to nearly opaque) and the content
+        // surfaces become clear.
+        let mut tint = Theme::global(cx).colors.background;
+        tint.a *= opacity;
+        cx.set_global(WindowTint(Some(tint)));
+        Theme::update(cx, |theme| {
+            let c = &mut theme.colors;
+            c.background.a = 0.;
+            // Bars too: gpui-kit also paints panels with the tab bar's color.
+            for color in [
+                &mut c.tab_active,
+                &mut c.sidebar,
+                &mut c.list,
+                &mut c.table,
+                &mut c.accordion,
+                &mut c.tab_bar,
+                &mut c.tab,
+                &mut c.title_bar,
+                &mut c.status_bar,
+            ] {
+                color.a = 0.;
+            }
+            let highlight = std::sync::Arc::make_mut(&mut theme.highlight_theme);
+            for color in [&mut highlight.style.editor_background, &mut highlight.style.editor_gutter_background]
+                .into_iter()
+                .flatten()
+            {
+                color.a = 0.;
+            }
+        });
+    }
+    if opacity >= 1. {
+        cx.set_global(WindowTint(None));
+    }
+    if let Some(window) = window {
+        window.set_background_appearance(if opacity < 1. {
+            gpui_kit::WindowBackgroundAppearance::Transparent
+        } else {
+            gpui_kit::WindowBackgroundAppearance::Opaque
+        });
+    }
 }
 
 /// The interface text size of the theme before any setting touched it.

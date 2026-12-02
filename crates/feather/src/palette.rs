@@ -57,9 +57,9 @@ const MAX_RESULTS: usize = 60;
 const MAX_FILES: usize = 20_000;
 const SKIPPED_FOLDERS: &[&str] = &["target", "node_modules", "build", "dist", "__pycache__"];
 
-struct FileEntry {
-    path: PathBuf,
-    relative: String,
+pub(crate) struct FileEntry {
+    pub(crate) path: PathBuf,
+    pub(crate) relative: String,
     name_start: usize,
 }
 
@@ -80,7 +80,7 @@ pub struct Palette {
 /// Every file of the project, hidden files and build folders left out.
 /// The files of the roots. With several, each path starts with its root's
 /// name, so that two src/main.c can be told apart.
-fn index_roots(roots: &[PathBuf]) -> Vec<FileEntry> {
+pub(crate) fn index_roots(roots: &[PathBuf]) -> Vec<FileEntry> {
     let several = roots.len() > 1;
     let mut files = Vec::new();
     for root in roots {
