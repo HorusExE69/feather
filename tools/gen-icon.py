@@ -72,4 +72,10 @@ big = img.resize((512, 512), Image.LANCZOS)
 big.save("crates/feather/assets/icon/feather.png")
 small = img.resize((64, 64), Image.LANCZOS)
 open("crates/feather/assets/icon/feather-64.rgba", "wb").write(small.tobytes())
+# Windows shortcuts and the macOS app bundle (written by install.ps1 and
+# install.sh) need their own formats.
+img.resize((256, 256), Image.LANCZOS).save(
+    "crates/feather/assets/icon/feather.ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
+)
+img.resize((1024, 1024), Image.LANCZOS).save("crates/feather/assets/icon/feather.icns")
 print("icon written")

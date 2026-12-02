@@ -4,6 +4,11 @@
 //! line (see cli.rs) takes a path, a preset (`--speed`) and `--bench`, which
 //! measures the performance targets of docs/DESIGN.md.
 
+// On Windows, a window program: no console window opens beside Feather from
+// the Start menu. From a terminal, main() attaches to that terminal's
+// console, so --help and --version still print there.
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+
 mod assets;
 mod cli;
 mod config;
@@ -22,6 +27,7 @@ mod problems;
 mod search;
 mod search_panel;
 mod session;
+mod sync;
 mod settings_page;
 mod skin;
 mod terminal;
@@ -32,8 +38,26 @@ use std::path::PathBuf;
 use futures::StreamExt as _;
 use gpui_kit::*;
 
+/// Prints into the terminal Feather was started from, if any (see the
+/// windows_subsystem line at the top).
+#[cfg(windows)]
+fn attach_parent_console() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn AttachConsole(process: u32) -> i32;
+    }
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    // SAFETY: no pointer is passed; it fails harmlessly without a parent
+    // console (started from the Start menu).
+    unsafe {
+        AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+
 fn main() {
     perf::mark_process_start();
+    #[cfg(windows)]
+    attach_parent_console();
 
     let config_dir = config::config_dir();
     let presets = config::list_presets(&config_dir);
@@ -98,6 +122,15 @@ fn main() {
         cx.set_global(config::ActivePreset(preset));
         workspace::init(cx);
         cx.set_global(OpenWindows(Vec::new()));
+        // Config sync ([sync] repo): its messages go to every window.
+        sync::start(
+            |text, cx| {
+                for (_, workspace) in cx.global::<OpenWindows>().0.clone() {
+                    workspace.update(cx, |w, cx| w.show_notice(text.clone(), cx));
+                }
+            },
+            cx,
+        );
         cx.on_window_closed(|cx, closed| {
             cx.global_mut::<OpenWindows>().0.retain(|(window, _)| window.window_id() != closed);
             if cx.windows().is_empty() {

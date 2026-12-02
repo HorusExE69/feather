@@ -212,6 +212,20 @@ fn terminal_page() -> SettingPage {
     )
 }
 
+fn sync_page() -> SettingPage {
+    let repo = SettingField::input(
+        |cx| settings(cx).sync.repo.clone().unwrap_or_default().into(),
+        |value: SharedString, cx| set(&["sync", "repo"], toml_edit::value(value.trim()), cx),
+    );
+    SettingPage::new("Synchronisation").group(
+        SettingGroup::new().item(SettingItem::new("Dépôt git privé", repo).description(
+            "Vide au départ, par exemple git@github.com:toi/feather-config.git. La config y part 30 s après chaque \
+             modification et revient au lancement ; sur une autre machine, celle du dépôt remplace la sienne \
+             (l'ancienne est gardée de côté). Vide : pas de synchronisation.",
+        )),
+    )
+}
+
 /// Languages listed on the indentation page: their key in settings.toml and
 /// their name.
 const LANGUAGES: &[(&[&str; 2], &str)] = &[
@@ -434,7 +448,7 @@ impl Render for SettingsPanel {
         let this = cx.entity().downgrade();
         let recording = self.recording.as_ref().map(|(a, _)| a.clone());
         let mut pages =
-            vec![appearance_page(cx), editor_page(), terminal_page(), indentation_page(), servers_page(this.clone())];
+            vec![appearance_page(cx), editor_page(), terminal_page(), indentation_page(), servers_page(this.clone()), sync_page()];
         // With a preset (feather --speed), say where the changes go.
         if let Some(name) = config::active_preset(cx) {
             let note: SharedString =

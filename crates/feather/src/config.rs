@@ -136,6 +136,20 @@ pub enum AutoInstall {
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
+pub struct SyncSettings {
+    /// A private git repo holding the config folder (see sync.rs); none:
+    /// no sync.
+    pub repo: Option<String>,
+}
+
+impl SyncSettings {
+    pub fn repo(&self) -> Option<&str> {
+        self.repo.as_deref().map(str::trim).filter(|r| !r.is_empty())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ExtensionsSettings {
     /// Extensions turned off, by name.
     pub disabled: Vec<String>,
@@ -177,6 +191,7 @@ pub struct Settings {
     pub tabs: TabsSettings,
     pub lsp: LspSettings,
     pub extensions: ExtensionsSettings,
+    pub sync: SyncSettings,
     /// By language name ("c", "python"...), plus "default" for the others.
     pub indent: BTreeMap<String, Indent>,
 }
@@ -194,6 +209,7 @@ impl Default for Settings {
             tabs: TabsSettings::default(),
             lsp: LspSettings::default(),
             extensions: ExtensionsSettings::default(),
+            sync: SyncSettings::default(),
             indent,
         }
     }
@@ -449,6 +465,14 @@ auto_install = "always"
 # extensions/nom/init.lua (avec ses thèmes dans extensions/nom/themes/).
 disabled = []
 
+[sync]
+# Synchronisation de la config entre tes machines : un dépôt git privé (vide
+# au départ), avec ta clé SSH. Feather y envoie ce dossier (réglages,
+# raccourcis, presets, thèmes, extensions) 30 s après chaque modification et
+# le récupère au lancement. Sur une autre machine, la config du dépôt
+# remplace la sienne (l'ancienne est gardée de côté).
+# repo = "git@github.com:toi/feather-config.git"
+
 # Indentation par langage : { tabs = 4 } ou { spaces = 4 }.
 # "default" vaut pour tous les langages sans ligne à eux.
 # Noms : c, cpp, python, rust, bash, make, markdown, toml, text.
@@ -554,13 +578,14 @@ pub struct ConfigErrors {
     pub keymap: Option<String>,
     pub themes: Option<String>,
     pub extensions: Option<String>,
+    pub sync: Option<String>,
 }
 
 impl Global for ConfigErrors {}
 
 impl ConfigErrors {
     pub fn first(&self) -> Option<&str> {
-        self.settings.as_deref().or(self.keymap.as_deref()).or(self.themes.as_deref()).or(self.extensions.as_deref())
+        self.settings.as_deref().or(self.keymap.as_deref()).or(self.themes.as_deref()).or(self.extensions.as_deref()).or(self.sync.as_deref())
     }
 }
 

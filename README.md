@@ -2,7 +2,29 @@
 
 Un éditeur de code rapide, minimaliste et entièrement personnalisable, pour Linux, macOS et Windows.
 
-> **État : étapes 1 à 4 sur 6 terminées (LSP, extensions Lua avec les extensions 42 et le typage Python) ; la prochaine est l'étape 5, les finitions.** Feather contient un explorateur de fichiers, un éditeur en onglets avec coloration (C, C++, Python, Rust, shell, Makefile, Markdown, TOML) et sauvegarde automatique, un terminal, des panneaux déplaçables, le split, une palette de commandes, des réglages modifiables depuis l'interface, des presets et la reprise de session. La conception complète et la feuille de route sont dans [docs/DESIGN.md](docs/DESIGN.md).
+> **État : étapes 1 à 5 sur 6 terminées (LSP, extensions Lua, finitions : recherche, git, zen, transparence, animations) ; l'étape 6, la distribution, est en cours (installation en une commande, synchronisation de la config).** Feather contient un explorateur de fichiers, un éditeur en onglets avec coloration (C, C++, Python, Rust, shell, Makefile, Markdown, TOML) et sauvegarde automatique, un terminal, des panneaux déplaçables, le split, une palette de commandes, des réglages modifiables depuis l'interface, des presets et la reprise de session. La conception complète et la feuille de route sont dans [docs/DESIGN.md](docs/DESIGN.md).
+
+## Installer
+
+Linux (x86_64) et macOS, sans sudo :
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/HorusExE69/feather/main/install.sh | sh
+```
+
+Windows (PowerShell, sans droits d'administrateur) :
+
+```powershell
+irm https://raw.githubusercontent.com/HorusExE69/feather/main/install.ps1 | iex
+```
+
+Le script télécharge la dernière version publiée, installe `feather` et sa commande courte `fth` (dans `~/.local/bin`, ou `%LOCALAPPDATA%\Programs\Feather` ajouté au PATH), ajoute Feather au menu des applications avec son icône (`Feather.app` dans `~/Applications` sur macOS, le menu Démarrer sur Windows), et le SKILL Claude dans `~/.claude/skills/feather`. Relancer la même commande met à jour ; un Feather ouvert garde sa version jusqu'à sa fermeture.
+
+- Ailleurs que dans `~/.local` : `FEATHER_PREFIX=/goinfre/moi sh install.sh` (le binaire fait environ 60 Mo).
+- Une version précise : `FEATHER_VERSION=v0.1.0`.
+- Désinstaller : `sh install.sh --uninstall` (sur Windows : `$env:FEATHER_UNINSTALL = "1"` puis la commande d'installation). La config reste.
+
+Si `~/.local/bin` n'est pas dans ton PATH, le script donne la ligne à ajouter à `~/.zshrc`.
 
 ## Essayer le prototype
 
@@ -140,6 +162,19 @@ La page **Réglages** (`ctrl-,`) permet de tout changer sans ouvrir ces fichiers
 **Thèmes.** `theme` vaut `"dark"`, `"light"`, `"system"` ou le nom d'un thème. **Verdant** est fourni (palette sakura, menthe, lavande sur fond prune). Tes thèmes vont dans le dossier `themes/` de la config, au format TOML ; ils sont rechargés dès que tu les enregistres. Au premier lancement, `themes/verdant.toml` y est copié pour servir d'exemple : copie-le, change `name` et les couleurs. Chaque clé est facultative, une couleur absente garde celle du thème sombre ou clair par défaut. Le terminal prend ses couleurs dans le thème.
 
 `FEATHER_CONFIG_DIR=/un/dossier feather` utilise un autre dossier de config.
+
+### Synchroniser la config entre tes machines
+
+Crée un dépôt git **privé et vide** (sur GitHub par exemple), puis dans `settings.toml` :
+
+```toml
+[sync]
+repo = "git@github.com:toi/feather-config.git"
+```
+
+Feather y envoie le dossier de config (réglages, raccourcis, presets, thèmes, extensions) 30 secondes après chaque modification, le récupère au lancement et toutes les 5 minutes ; la palette a aussi « Synchroniser la config maintenant ». Les serveurs de langage, les sessions et la disposition des panneaux restent propres à chaque machine. Sur une deuxième machine, la config du dépôt remplace la sienne (l'ancienne est gardée dans le dossier d'état, `config-backup-…`, et une notification le dit).
+
+Feather utilise `git` et ta clé SSH (ou le gestionnaire d'identifiants de git), sans jamais rien demander : si git aurait besoin d'un mot de passe, la synchronisation échoue et la barre d'état le dit. Si deux machines ont modifié la même ligne, rien n'est écrasé : la barre d'état signale le conflit, à régler à la main dans le dossier de config (c'est un dépôt git ordinaire).
 
 ## Mesurer les performances
 

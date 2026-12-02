@@ -80,6 +80,7 @@ actions!(
         OpenExtensions,
         SearchProject,
         ToggleZen,
+        SyncConfig,
     ]
 );
 
@@ -1574,7 +1575,7 @@ impl Workspace {
     }
 
     /// Shows `text` in the status bar for a few seconds.
-    fn show_notice(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+    pub fn show_notice(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         let delay = Duration::from_secs(4);
         self.notice = Some((text.into(), Instant::now() + delay));
         cx.notify();
@@ -1636,6 +1637,7 @@ impl Workspace {
             c("Extensions", Box::new(OpenExtensions)),
             c("Chercher dans le projet", Box::new(SearchProject)),
             c("Mode zen (le code seul)", Box::new(ToggleZen)),
+            c("Synchroniser la config maintenant", Box::new(SyncConfig)),
             c("Ouvrir settings.toml", Box::new(OpenSettingsFile)),
             c("Ouvrir les raccourcis (keymap.toml)", Box::new(OpenKeymap)),
             c("Créer un preset", Box::new(CreatePreset)),
@@ -1829,6 +1831,9 @@ impl Render for Workspace {
                 if let Err(e) = config::set_setting(&["editor", "error_arrows"], toml_edit::value(!on), cx) {
                     cx.global_mut::<config::ConfigErrors>().settings = Some(e);
                 }
+            }))
+            .on_action(cx.listener(|_, _: &SyncConfig, _, cx| {
+                cx.default_global::<crate::sync::Requested>().0 = true;
             }))
             .on_action(cx.listener(|this, _: &InstallLanguageServer, window, cx| {
                 this.ask(Question::InstallServer, window, cx)
