@@ -101,6 +101,32 @@ pub fn project_of(path: Option<PathBuf>) -> (Option<PathBuf>, PathBuf) {
     }
 }
 
+/// An extension's problem as the protocol's diagnostic (columns from 0, in
+/// characters; to the end of the line when it gives no end).
+fn extension_diagnostic(text: &gpui_kit::component::input::Rope, problem: crate::extensions::Problem, source: &str) -> lsp_types::Diagnostic {
+    use gpui_kit::component::input::RopeExt as _;
+    let line = problem.line - 1;
+    let line_chars = if line < text.lines_len() { text.slice_line(line).len_chars() } else { 0 };
+    let start = (problem.column - 1).min(line_chars);
+    let end = problem.end_column.map_or(line_chars, |c| (c - 1).min(line_chars)).max(start + 1);
+    let severity = match problem.severity.as_str() {
+        "error" => lsp_types::DiagnosticSeverity::ERROR,
+        "info" => lsp_types::DiagnosticSeverity::INFORMATION,
+        "hint" => lsp_types::DiagnosticSeverity::HINT,
+        _ => lsp_types::DiagnosticSeverity::WARNING,
+    };
+    lsp_types::Diagnostic {
+        range: lsp_types::Range::new(
+            lsp_types::Position::new(line as u32, start as u32),
+            lsp_types::Position::new(line as u32, end as u32),
+        ),
+        severity: Some(severity),
+        source: Some(source.to_string()),
+        message: problem.message,
+        ..Default::default()
+    }
+}
+
 fn window_state(window: &Window) -> session::WindowState {
     let (bounds, maximized) = match window.window_bounds() {
         WindowBounds::Windowed(b) => (b, false),
@@ -1375,6 +1401,15 @@ impl Workspace {
                     }
                 }
                 Action::Notify(text) => self.show_notice(text, cx),
+                Action::Diagnostics { source, items } => {
+                    let Some(editor) = &editor else { continue };
+                    let e = editor.read(cx);
+                    let Some(path) = e.path().map(Path::to_path_buf) else { continue };
+                    let state = e.state.clone();
+                    let text = state.read(cx).text().clone();
+                    let diagnostics = items.into_iter().map(|p| extension_diagnostic(&text, p, &source)).collect();
+                    lsp::set_extra_diagnostics(&state, &path, &source, diagnostics, cx);
+                }
                 Action::Open(path, line) => {
                     self.open_file(path.clone(), window, cx);
                     if let (Some(line), Some(opened)) = (line, self.editor_of_path(&path, cx)) {
@@ -3102,8 +3137,10 @@ while True:
         // Turned off, it is gone.
         cx.update(|_, cx| crate::config::set_setting(&["extensions", "disabled"], toml_edit::value(toml_edit::Array::from_iter(["hello"])), cx)).unwrap();
         cx.run_until_parked();
-        let commands = cx.update(|_, cx| cx.global::<crate::extensions::Extensions>().commands().len());
-        assert_eq!(commands, 0);
+        let theirs = cx.update(|_, cx| {
+            cx.global::<crate::extensions::Extensions>().commands().iter().filter(|c| c.id.starts_with("hello.")).count()
+        });
+        assert_eq!(theirs, 0);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -79,6 +79,56 @@ pub struct ServersDir(pub PathBuf);
 
 impl Global for ServersDir {}
 
+/// Problems that extensions report (norminette...), by file and by source.
+#[derive(Default)]
+struct ExtraDiagnostics(HashMap<PathBuf, std::collections::BTreeMap<String, Vec<lsp_types::Diagnostic>>>);
+
+impl Global for ExtraDiagnostics {}
+
+/// An extension's problems for a file (they replace its earlier ones from
+/// the same source); shown with the language server's.
+pub fn set_extra_diagnostics(
+    state: &Entity<EditorState>,
+    path: &Path,
+    source: &str,
+    diagnostics: Vec<lsp_types::Diagnostic>,
+    cx: &mut App,
+) {
+    cx.default_global::<ExtraDiagnostics>().0.entry(path.to_path_buf()).or_default().insert(source.to_string(), diagnostics);
+    // The language server's latest, for this file.
+    let key = path_to_uri(path).map(|u| u.as_str().to_string());
+    let from_server: Vec<lsp_types::Diagnostic> = cx
+        .try_global::<Servers>()
+        .map(|servers| {
+            servers
+                .running
+                .values()
+                .filter_map(|server| key.as_ref().and_then(|k| server.read(cx).documents.get(k)).map(|d| d.diagnostics.clone()))
+                .flatten()
+                .collect()
+        })
+        .unwrap_or_default();
+    show_diagnostics(state, Some(path), &from_server, cx);
+}
+
+/// Shows a file's problems: the language server's and the extensions'.
+fn show_diagnostics(state: &Entity<EditorState>, path: Option<&Path>, from_server: &[lsp_types::Diagnostic], cx: &mut App) {
+    let extra: Vec<lsp_types::Diagnostic> = path
+        .and_then(|p| cx.try_global::<ExtraDiagnostics>().and_then(|e| e.0.get(p)))
+        .map(|by_source| by_source.values().flatten().cloned().collect())
+        .unwrap_or_default();
+    state.update(cx, |state, cx| {
+        let text = state.text().clone();
+        let all: Vec<gpui_kit::component::highlighter::Diagnostic> =
+            from_server.iter().chain(extra.iter()).cloned().map(Into::into).collect();
+        if let Some(set) = state.diagnostics_mut() {
+            set.reset(&text);
+            set.extend(all);
+        }
+        cx.notify();
+    });
+}
+
 /// What [`attach`] did.
 #[derive(Debug, PartialEq)]
 pub enum Attached {
@@ -299,6 +349,9 @@ struct Document {
     language_id: &'static str,
     version: i32,
     opened: bool,
+    /// Its last diagnostics (columns in characters), kept to be shown again
+    /// with an extension's.
+    diagnostics: Vec<lsp_types::Diagnostic>,
     /// The text the server has. Compared rather than tracked with a flag:
     /// the editor asks for completions before its change event reaches us.
     sent: Option<Rope>,
@@ -383,6 +436,7 @@ impl Server {
             version: 0,
             opened: false,
             sent: None,
+            diagnostics: Vec::new(),
             flush: None,
             _subscriptions: [changes, release],
         });
@@ -466,25 +520,23 @@ impl Server {
                     return;
                 };
                 let utf16 = self.utf16;
-                state.update(cx, |state, cx| {
-                    let text = state.text().clone();
-                    let diagnostics: Vec<gpui_kit::component::highlighter::Diagnostic> = params
-                        .diagnostics
-                        .into_iter()
-                        .map(|mut d| {
-                            if utf16 {
-                                d.range.start = from_utf16(&text, d.range.start);
-                                d.range.end = from_utf16(&text, d.range.end);
-                            }
-                            d.into()
-                        })
-                        .collect();
-                    if let Some(set) = state.diagnostics_mut() {
-                        set.reset(&text);
-                        set.extend(diagnostics);
-                    }
-                    cx.notify();
-                });
+                let text = state.read(cx).text().clone();
+                let diagnostics: Vec<lsp_types::Diagnostic> = params
+                    .diagnostics
+                    .into_iter()
+                    .map(|mut d| {
+                        if utf16 {
+                            d.range.start = from_utf16(&text, d.range.start);
+                            d.range.end = from_utf16(&text, d.range.end);
+                        }
+                        d
+                    })
+                    .collect();
+                if let Some(doc) = self.documents.get_mut(params.uri.as_str()) {
+                    doc.diagnostics = diagnostics.clone();
+                }
+                let path = uri_to_path(&params.uri);
+                show_diagnostics(&state, path.as_deref(), &diagnostics, cx);
             }
             Incoming::Notification { .. } => {}
         }

@@ -43,11 +43,16 @@ pub const API_VERSION: u32 = 1;
 const TIME_LIMIT: Duration = Duration::from_secs(2);
 
 /// Extensions that come with Feather: name, Lua source, themes.
-pub const BUILT_IN: &[(&str, &str, &[(&str, &str)])] = &[(
-    "verdant",
-    r#"feather.extension { description = "Le thème Verdant : menthe, sakura, lavande et pêche sur un fond prune." }"#,
-    &[("verdant.toml", include_str!("../themes/verdant.toml"))],
-)];
+pub const BUILT_IN: &[(&str, &str, &[(&str, &str)])] = &[
+    (
+        "verdant",
+        r#"feather.extension { description = "Le thème Verdant : menthe, sakura, lavande et pêche sur un fond prune." }"#,
+        &[("verdant.toml", include_str!("../themes/verdant.toml"))],
+    ),
+    ("norminette", include_str!("../extensions/norminette.lua"), &[]),
+    ("header42", include_str!("../extensions/header42.lua"), &[]),
+    ("lines42", include_str!("../extensions/lines42.lua"), &[]),
+];
 
 /// Where an extension comes from.
 #[derive(Debug, Clone, PartialEq)]
@@ -85,6 +90,20 @@ pub enum Action {
     Notify(String),
     Open(PathBuf, Option<usize>),
     Run(RunRequest),
+    /// The file's problems from this source (they replace the earlier ones).
+    Diagnostics { source: String, items: Vec<Problem> },
+}
+
+/// A problem an extension reports. Line and column from 1; no end column
+/// means to the end of the line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Problem {
+    pub line: usize,
+    pub column: usize,
+    pub end_column: Option<usize>,
+    pub message: String,
+    /// "error", "warning", "info" or "hint".
+    pub severity: String,
 }
 
 #[derive(Debug)]
@@ -366,6 +385,25 @@ fn context_table(lua: &Lua, context: &Context, actions: &Rc<RefCell<Vec<Action>>
         })?,
     )?;
     let a = actions.clone();
+    ctx.set(
+        "diagnostics",
+        lua.create_function(move |_, (_, source, list): (Table, String, Table)| {
+            let mut items = Vec::new();
+            for item in list.sequence_values::<Table>() {
+                let item = item?;
+                items.push(Problem {
+                    line: item.get::<Option<usize>>("line")?.unwrap_or(1).max(1),
+                    column: item.get::<Option<usize>>("column")?.unwrap_or(1).max(1),
+                    end_column: item.get("end_column")?,
+                    message: item.get::<Option<String>>("message")?.unwrap_or_default(),
+                    severity: item.get::<Option<String>>("severity")?.unwrap_or_else(|| "warning".into()),
+                });
+            }
+            a.borrow_mut().push(Action::Diagnostics { source, items });
+            Ok(())
+        })?,
+    )?;
+    let a = actions.clone();
     let extension = extension.to_string();
     ctx.set(
         "run",
@@ -525,10 +563,82 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    fn header_ctx(text: &str) -> Context {
+        Context { path: Some("/home/me/libft/ft_strlen.c".into()), language: "c".into(), text: text.into(), line: 1, column: 1 }
+    }
+
+    fn set_text(actions: Vec<Action>) -> Option<String> {
+        actions.into_iter().find_map(|a| match a {
+            Action::SetText(t) => Some(t),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn header42_adds_the_42_header_then_keeps_created_and_updates_on_real_changes() {
+        let mut extensions = Extensions::load(None, &[]);
+        let with_header = set_text(extensions.run_command("header42.insert", &header_ctx("int\tx;\n")).unwrap()).unwrap();
+        let lines: Vec<&str> = with_header.lines().collect();
+        assert!(lines[..11].iter().all(|l| l.chars().count() == 80), "11 lines of 80 columns");
+        assert!(lines[0].starts_with("/* ****"));
+        assert!(lines[3].contains("ft_strlen.c") && lines[3].ends_with(":+:      :+:    :+:   */"));
+        assert!(lines[5].contains("By: "));
+        assert!(lines[7].contains("Created: ") && lines[8].contains("Updated: "));
+        assert!(with_header.ends_with("\nint\tx;\n"));
+
+        // Run again on a file with one: Created stays, the code too.
+        let created = lines[7].to_string();
+        let again = set_text(extensions.run_command("header42.insert", &header_ctx(&with_header)).unwrap()).unwrap();
+        assert_eq!(again.lines().nth(7).unwrap(), created);
+        assert!(again.ends_with("\nint\tx;\n"));
+
+        // On save: only after a real change (the update itself is not one).
+        extensions.fire("open", &header_ctx(&with_header));
+        assert!(set_text(extensions.fire("save", &header_ctx(&with_header))).is_none(), "nothing changed");
+        let edited = with_header.replace("int\tx;", "int\ty;");
+        let updated = set_text(extensions.fire("save", &header_ctx(&edited))).expect("changed: Updated again");
+        assert!(set_text(extensions.fire("save", &header_ctx(&updated))).is_none(), "no endless saves");
+    }
+
+    #[test]
+    fn lines42_flags_functions_over_25_lines_in_42_files() {
+        let mut extensions = Extensions::load(None, &[]);
+        let body: String = (0..30).map(|i| format!("\tx += {i};\n")).collect();
+        let text = format!("/*  #+#    #+#  */\nint\tlong_one(void)\n{{\n{body}}}\n\nint\tshort_one(void)\n{{\n\treturn (0);\n}}\n");
+        let actions = extensions.fire("open", &Context { language: "c".into(), text: text.clone(), ..Default::default() });
+        let Some(Action::Diagnostics { source, items }) = actions.into_iter().next() else { panic!("diagnostics") };
+        assert_eq!(source, "lignes");
+        assert_eq!(items.len(), 1);
+        assert_eq!((items[0].line, items[0].message.as_str()), (2, "long_one : 30 lignes (25 au plus)"));
+        // Without a 42 header: not its business.
+        let plain = text.replacen("#+#    #+#", "", 1);
+        assert!(extensions.fire("open", &Context { language: "c".into(), text: plain, ..Default::default() }).is_empty());
+    }
+
+    #[test]
+    fn norminette_errors_are_read_with_their_columns() {
+        let mut extensions = Extensions::load(None, &[]);
+        let text = "/*  #+#    #+#  */\nint main(void){\n\t  return 0;\n}\n";
+        let context = Context { path: Some("/tmp/norm.c".into()), language: "c".into(), text: text.into(), ..Default::default() };
+        let actions = extensions.fire("open", &context);
+        let Some(Action::Run(request)) = actions.into_iter().find(|a| matches!(a, Action::Run(_))) else { panic!("a run") };
+        assert_eq!((request.program.as_str(), request.args.clone()), ("norminette", vec!["/tmp/norm.c".to_string()]));
+        let stdout = "norm.c: Error!\nError: BRACE_NEWLINE        (line:   2, col:  15):\t\u{1b}[93mExpected newline before brace\u{1b}[0m\nError: SPACE_REPLACE_TAB    (line:   3, col:   7):\tFound space when expecting tab\n";
+        let result = RunResult { code: 1, stdout: stdout.into(), stderr: String::new() };
+        let actions = extensions.finish_run(&request, result, &context);
+        let Some(Action::Diagnostics { source, items }) = actions.into_iter().next() else { panic!("diagnostics") };
+        assert_eq!(source, "norminette");
+        assert_eq!(items[0].message, "Expected newline before brace (BRACE_NEWLINE)", "colors gone");
+        assert_eq!((items[0].line, items[0].column), (2, 15));
+        // "\t  return": visual column 7 is after the tab (4) and two spaces.
+        assert_eq!((items[1].line, items[1].column), (3, 4));
+    }
+
     #[test]
     fn verdant_is_a_built_in_extension_that_can_be_turned_off() {
         let on = Extensions::load(None, &[]);
         assert_eq!(on.themes().len(), 1);
+        assert!(on.first_error().is_none(), "the built-in extensions load: {:?}", on.first_error());
         assert!(on.themes()[0].contains("name = \"Verdant\""));
         let off = Extensions::load(None, &["verdant".to_string()]);
         assert!(off.themes().is_empty());

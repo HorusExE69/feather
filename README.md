@@ -68,6 +68,17 @@ Python : basedpyright est réglé au niveau « standard » (celui de pyright, pr
 
 ## Extensions (Lua)
 
+Fournies avec Feather (Réglages → Extensions pour les couper) :
+
+| Extension | Ce qu'elle fait |
+|---|---|
+| `header42` | `ctrl-alt-h` ajoute le header 42 (ou le remet à jour) en C, C++, Python, shell et Makefile ; « Updated » se met à jour quand tu enregistres un fichier modifié. Login : `$USER`, mail : `$MAIL` (sinon `login@student.42.fr`). |
+| `norminette` | Dans un `.c` ou un `.h` qui a un header 42, la norme vérifiée à l'ouverture et à chaque enregistrement, ses erreurs soulignées. Palette : « Norminette : vérifier le fichier » (sur n'importe quel fichier). Ne fait rien si norminette n'est pas installée. |
+| `lines42` | Dans un fichier qui a un header 42, les fonctions de plus de 25 lignes signalées à leur nom. Palette : « Lignes par fonction » donne le compte de chacune. |
+| `verdant` | Le thème Verdant. |
+
+Seuls les fichiers qui ont un header 42 sont vérifiés tout seuls : un projet C qui n'est pas de 42 n'est pas couvert d'erreurs de norme.
+
 Une extension est un fichier Lua dans le dossier `extensions/` de la config : `extensions/nom.lua`, ou `extensions/nom/init.lua` (avec ses thèmes dans `extensions/nom/themes/*.toml`). Elle est rechargée dès que tu l'enregistres. Réglages → Extensions les liste, avec leur description, leurs commandes, leur erreur éventuelle, et un bouton pour les couper (`[extensions] disabled` dans `settings.toml`). Le thème Verdant est la première extension fournie : coupée, il disparaît de la liste des thèmes.
 
 ```lua
@@ -89,7 +100,7 @@ feather.on("save", function(ctx)
 end)
 ```
 
-Une commande reçoit `ctx` : `ctx.path`, `ctx.language`, `ctx.text`, `ctx.line`, `ctx.column` (à partir de 1), et elle demande des choses à Feather, faites quand elle a fini : `ctx:set_text(s)` (remplace tout le texte, `ctrl-z` l'annule), `ctx:insert(s)` (au curseur), `ctx:notify(s)` (barre d'état), `ctx:open(chemin, ligne)`, `ctx:run { "programme", "arg", cwd = …, done = function(ctx, r) … end }` (lancé en arrière-plan ; `r.code`, `r.stdout`, `r.stderr`). `feather.api` vaut 1, la version de cette API. Une erreur dans une extension s'affiche dans la barre d'état et dans Réglages → Extensions, sans rien casser d'autre ; une fonction qui tourne plus de 2 secondes est arrêtée. Les raccourcis de `keymap.toml` passent avant ceux des extensions.
+Une commande reçoit `ctx` : `ctx.path`, `ctx.language`, `ctx.text`, `ctx.line`, `ctx.column` (à partir de 1), et elle demande des choses à Feather, faites quand elle a fini : `ctx:set_text(s)` (remplace tout le texte, `ctrl-z` l'annule), `ctx:insert(s)` (au curseur), `ctx:notify(s)` (barre d'état), `ctx:open(chemin, ligne)`, `ctx:run { "programme", "arg", cwd = …, done = function(ctx, r) … end }` (lancé en arrière-plan ; `r.code`, `r.stdout`, `r.stderr`), `ctx:diagnostics("source", { { line = 3, column = 5, end_column = 9, message = "…", severity = "error" }, … })` (soulignés avec les erreurs du serveur de langage ; une nouvelle liste de la même source remplace l'ancienne). Les extensions fournies (`crates/feather/extensions/*.lua`) sont de bons exemples. `feather.api` vaut 1, la version de cette API. Une erreur dans une extension s'affiche dans la barre d'état et dans Réglages → Extensions, sans rien casser d'autre ; une fonction qui tourne plus de 2 secondes est arrêtée. Les raccourcis de `keymap.toml` passent avant ceux des extensions.
 
 ## Personnaliser
 
