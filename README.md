@@ -2,7 +2,7 @@
 
 Un éditeur de code rapide, minimaliste et entièrement personnalisable, pour Linux, macOS et Windows.
 
-> **État : étape 3 sur 6 en cours (LSP fait, avec l'installation automatique des serveurs ; restent les flèches d'erreurs).** Feather contient un explorateur de fichiers, un éditeur en onglets avec coloration (C, C++, Python, Rust, shell, Makefile, Markdown, TOML) et sauvegarde automatique, un terminal, des panneaux déplaçables, le split, une palette de commandes, des réglages modifiables depuis l'interface, des presets et la reprise de session. La conception complète et la feuille de route sont dans [docs/DESIGN.md](docs/DESIGN.md).
+> **État : étapes 1 à 3 sur 6 terminées (avec le LSP : autocomplétion, erreurs, installation automatique des serveurs) ; la prochaine est l'étape 4, les extensions.** Feather contient un explorateur de fichiers, un éditeur en onglets avec coloration (C, C++, Python, Rust, shell, Makefile, Markdown, TOML) et sauvegarde automatique, un terminal, des panneaux déplaçables, le split, une palette de commandes, des réglages modifiables depuis l'interface, des presets et la reprise de session. La conception complète et la feuille de route sont dans [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Essayer le prototype
 

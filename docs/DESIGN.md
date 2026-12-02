@@ -167,7 +167,7 @@ Il n'y a pas de date. Chaque étape se termine par quelque chose de testable et 
 | 0 | Mise en place : outils de compilation, compilation pour les 3 systèmes dans la CI | une fenêtre vide compile partout |
 | 1 | Prototype, avec feu vert ou arrêt : fenêtre, éditeur, terminal, panneaux déplaçables | objectifs de performance mesurés |
 | 2 | Le cœur : explorateur, onglets, `mod-p`, palette, config rechargée à chaud, thèmes, **modes d'onglets**, **presets**, reprise de session, `feather .` (**terminée le 1er décembre 2026**, avec le split en plus) | utilisable sans autocomplétion |
-| 3 | LSP : installation automatique, autocomplétion, erreurs, survol, définition, **flèches d'erreurs hors écran** | on remplace VSCode |
+| 3 | LSP : installation automatique, autocomplétion, erreurs, survol, définition, **flèches d'erreurs hors écran** (**terminée le 2 décembre 2026**) | on remplace VSCode |
 | 4 | Extensions Lua : API, rechargement à chaud, extensions 42, **extension Python qui ajoute les types**, `--check`, `--dump-api` | écrire ses propres extensions |
 | 5 | Finitions : animations (dont le déplacement des panneaux), transparence, Verdant, git, recherche, mode zen, **ordre libre dans l'explorateur**, icône | — |
 | 6 | Distribution : versions automatiques, `install.sh`, installeur Windows, synchronisation, README et SKILL | installation en une commande |
@@ -217,6 +217,23 @@ Mêmes conditions, fichier de 300 lignes, médiane de 5 lancements : lancement *
 - Les icônes (flèches de repli, menus) étaient invisibles : il fallait enregistrer la source d'icônes de gpui-kit au démarrage.
 - gpui-kit interdit de glisser le seul panneau d'une zone, pour ne pas laisser de dock vide. Avec un panneau par zone, rien n'était glissable. On déplace donc avec `ctrl-shift-flèche`, et une zone vidée se referme toute seule. Un test automatique (`cargo test`) vérifie ce raccourci. Le glisser à la souris marche dès que deux panneaux partagent une zone. À revoir à l'étape 2 avec notre propre habillage.
 - En thème clair, les couleurs pastel du prompt Verdant étaient presque illisibles. Le thème sombre est donc le défaut, en attendant le choix dans `settings.toml`.
+
+### Étape 3 (LSP), 2 décembre 2026
+
+Poste z3r5p6 (20 cœurs) au calme (charge 2 à 3,5), binaire release, config de test, médiane de 5 lancements (3 pour 100 000 lignes). La mémoire est celle de Feather seul, sans le processus du serveur.
+
+| Mesure | 300 lignes, clangd actif | 300 lignes, sans serveur | 100 000 lignes, clangd actif | 100 000 lignes, sans serveur |
+|---|---|---|---|---|
+| Lancement | 127 ms ✅ | 132 ms ✅ | 140 ms ✅ | 141 ms ✅ |
+| Mémoire | 128 Mo ✅ | 127 Mo ✅ | 193 Mo ❌ | 190 Mo ❌ |
+| Ouverture du fichier | 0 ms ✅ | 0 ms ✅ | 3 ms ✅ | 3 ms ✅ |
+| Frappe, médiane | 6,0 ms ✅ | 6,0 ms ✅ | 9,0 ms ✅ | 8,8 ms ✅ |
+| Frappe, 99e centile | 8,3 ms ✅ | 8,0 ms ✅ | 12,4 ms ❌ | 12,6 ms ❌ |
+| Défilement | 60 i/s, 0 en retard ✅ | 60 i/s ✅ | 60 i/s ✅ | 60 i/s ✅ |
+
+Sur un fichier courant, le 99e centile de 10,5 ms mesuré à l'étape 2 venait de la machine chargée : au calme il est à 8 ms, et le client LSP n'y ajoute que 0,3 ms. Le fichier de 100 000 lignes dépasse toujours la mémoire et le 99e centile, comme à l'étape 1 ; clangd n'aggrave rien. C'est dans l'éditeur de gpui-kit (mise en page des lignes) qu'il faudrait chercher ; à décider avec l'utilisateur avant d'y passer du temps, ces fichiers étant rares.
+
+**L'étape 3 est terminée le 2 décembre 2026.**
 
 ## Risques connus
 
