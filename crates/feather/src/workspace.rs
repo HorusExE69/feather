@@ -3226,6 +3226,54 @@ while True:
     }
 
     #[gpui_kit::test]
+    fn replace_moves_on_to_the_next_match(cx: &mut TestAppContext) {
+        let dir = project("replace");
+        std::fs::write(dir.join("src/main.c"), "int test;\nint test2;\n").unwrap();
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("src/main.c"), window, cx)));
+        cx.run_until_parked();
+        let state = cx.update(|_, cx| {
+            workspace.read(cx).editor_of_path(&dir.join("src/main.c"), cx).unwrap().read(cx).state.clone()
+        });
+        cx.update(|window, cx| {
+            state.update(cx, |s, cx| {
+                s.open_search(true, cx);
+                s.set_search_query("test", false, cx);
+                s.replace_current_search_match("nouveau_test", window, cx);
+                s.replace_current_search_match("nouveau_test", window, cx);
+            })
+        });
+        let text = cx.update(|_, cx| state.read(cx).text().to_string());
+        assert_eq!(text, "int nouveau_test;\nint nouveau_test2;\n", "each match once, not the replacement again");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_bracket_or_quote_typed_over_a_selection_wraps_it(cx: &mut TestAppContext) {
+        let dir = project("surround");
+        std::fs::write(dir.join("src/main.c"), "x = a + b;\n").unwrap();
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("src/main.c"), window, cx)));
+        cx.run_until_parked();
+        let state = cx.update(|_, cx| {
+            workspace.read(cx).editor_of_path(&dir.join("src/main.c"), cx).unwrap().read(cx).state.clone()
+        });
+        let text = |cx: &mut VisualTestContext| cx.update(|_, cx| state.read(cx).text().to_string());
+        cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(4..9, cx)));
+        cx.simulate_keystrokes("(");
+        assert_eq!(text(cx), "x = (a + b);\n");
+        let selected = cx.update(|_, cx| state.read(cx).selected_range());
+        assert_eq!(selected, 5..10, "still on the text");
+        cx.simulate_keystrokes("\"");
+        assert_eq!(text(cx), "x = (\"a + b\");\n", "and again");
+        // No selection: typed as usual.
+        cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(0..0, cx)));
+        cx.simulate_input("y");
+        assert!(text(cx).starts_with("yx = "));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
     fn the_tab_mode_applies_from_startup(cx: &mut TestAppContext) {
         // Settings loaded before the window exists, as at a real startup.
         cx.update(|cx| {

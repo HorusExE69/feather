@@ -2995,6 +2995,17 @@ impl<M: InputModeKind> InputBaseState<M> {
 
         // Show diagnostic popover on mouse move
         let (offset, _) = self.index_for_mouse_position(event.position);
+
+        // Feather: off the text (past the end of a line, over blanks) the
+        // pointer still resolves to the nearest character; no hover nor
+        // diagnostic popover there, or one opens from across the screen.
+        if self.is_code_editor() && !self.text.char_at(offset).is_some_and(|c| !c.is_whitespace()) {
+            M::clear_hover_state(self, cx);
+            if self.diagnostic_popover.take().is_some() {
+                cx.notify();
+            }
+            return;
+        }
         M::on_mouse_move(self, offset, event, window, cx);
 
         if self.is_code_editor() {

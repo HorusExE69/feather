@@ -682,6 +682,7 @@ impl CompletionProvider for Provider {
             }
             _ => trigger,
         };
+        let word = name_before(text, offset);
         self.ask(text, offset, CompletionResponse::Array(Vec::new()), cx, |rpc, position| {
             let request = rpc.request::<request::Completion>(lsp_types::CompletionParams {
                 text_document_position: position,
@@ -689,7 +690,10 @@ impl CompletionProvider for Provider {
                 partial_result_params: Default::default(),
                 context: Some(trigger),
             });
-            Box::pin(async move { Ok(request.await?.unwrap_or(CompletionResponse::Array(Vec::new()))) })
+            Box::pin(async move {
+                let response = request.await?.unwrap_or(CompletionResponse::Array(Vec::new()));
+                Ok(replacing_the_name(response, word))
+            })
         })
     }
 
@@ -720,6 +724,38 @@ impl DefinitionProvider for Provider {
             });
             Box::pin(async move { Ok(request.await?.map(location_links).unwrap_or_default()) })
         })
+    }
+}
+
+/// The name being typed before the cursor (letters, digits, `_`), as a
+/// range in characters: `t` in `self.t`, not `self.t`.
+fn name_before(text: &Rope, offset: usize) -> lsp_types::Range {
+    let end = text.offset_to_position(offset);
+    let line: Vec<char> = text.slice_line(end.line as usize).to_string().chars().collect();
+    let mut start = (end.character as usize).min(line.len());
+    while start > 0 && (line[start - 1].is_alphanumeric() || line[start - 1] == '_') {
+        start -= 1;
+    }
+    lsp_types::Range::new(Position::new(end.line, start as u32), end)
+}
+
+/// Proposals that do not say what they replace replace the name being
+/// typed. Otherwise the editor replaces all it has followed since the
+/// menu opened: `self.t` + `test` gave `test`, the `self.` gone.
+fn replacing_the_name(response: CompletionResponse, word: lsp_types::Range) -> CompletionResponse {
+    let fix = |mut item: lsp_types::CompletionItem| {
+        if item.text_edit.is_none() {
+            let new_text = item.insert_text.clone().unwrap_or_else(|| item.label.clone());
+            item.text_edit = Some(lsp_types::CompletionTextEdit::Edit(lsp_types::TextEdit { range: word, new_text }));
+        }
+        item
+    };
+    match response {
+        CompletionResponse::Array(items) => CompletionResponse::Array(items.into_iter().map(fix).collect()),
+        CompletionResponse::List(mut list) => {
+            list.items = list.items.into_iter().map(fix).collect();
+            CompletionResponse::List(list)
+        }
     }
 }
 
@@ -805,7 +841,7 @@ mod tests {
     use gpui_kit::component::input::Rope;
     use lsp_types::{GotoDefinitionResponse, Position, Uri};
 
-    use super::{from_utf16, location_links, path_to_uri, to_utf16, uri_to_path};
+    use super::{from_utf16, location_links, name_before, path_to_uri, replacing_the_name, to_utf16, uri_to_path};
 
     #[test]
     fn paths_and_uris_go_both_ways() {
@@ -823,6 +859,19 @@ mod tests {
         assert_eq!(from_utf16(&text, Position::new(0, 3)), Position::new(0, 2));
         assert_eq!(to_utf16(&text, Position::new(1, 1)), Position::new(1, 1));
         assert_eq!(from_utf16(&text, Position::new(5, 0)), Position::new(5, 0), "past the end: unchanged");
+    }
+
+    #[test]
+    fn a_proposal_replaces_only_the_name_being_typed() {
+        let text = Rope::from("    self.t\n");
+        let word = name_before(&text, 10);
+        assert_eq!((word.start, word.end), (Position::new(0, 9), Position::new(0, 10)), "t, not self.t");
+        let item = lsp_types::CompletionItem { label: "test".into(), ..Default::default() };
+        let lsp_types::CompletionResponse::Array(items) = replacing_the_name(lsp_types::CompletionResponse::Array(vec![item]), word) else {
+            panic!()
+        };
+        let Some(lsp_types::CompletionTextEdit::Edit(edit)) = &items[0].text_edit else { panic!() };
+        assert_eq!((edit.range, edit.new_text.as_str()), (word, "test"));
     }
 
     #[test]

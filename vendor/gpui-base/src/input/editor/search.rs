@@ -253,6 +253,16 @@ impl<M: InputModeKind> InputBaseState<M> {
         let range_utf16 = self.range_to_utf16(&range);
         self.scroll_to(next.end, direction, cx);
         self.replace_text_in_range_silent(Some(range_utf16), replacement, window, cx);
+        // Feather: on to the first match after the replacement. Keeping the
+        // same match index lands on the replacement itself when it contains
+        // the query (test -> nouveau_test gave nouveau_nouveau_test).
+        self.sync_search_matcher();
+        let after = range.start + replacement.len();
+        let matcher = &mut self.search_session.matcher;
+        let index = matcher.matched_ranges().iter().position(|r| r.start >= after);
+        if !matcher.matched_ranges().is_empty() {
+            matcher.set_current_match_index(index.unwrap_or(0));
+        }
         true
     }
 

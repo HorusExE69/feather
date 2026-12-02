@@ -12,3 +12,42 @@
                      let x = if indent_count > 0 {
                          indent_width * offset as f32 / tab_size.tab_size as f32
                      } else {
+--- a/src/input/base/state.rs
++++ b/src/input/base/state.rs
+@@ -2995,6 +2995,17 @@
+ 
+         // Show diagnostic popover on mouse move
+         let (offset, _) = self.index_for_mouse_position(event.position);
++
++        // Feather: off the text (past the end of a line, over blanks) the
++        // pointer still resolves to the nearest character; no hover nor
++        // diagnostic popover there, or one opens from across the screen.
++        if self.is_code_editor() && !self.text.char_at(offset).is_some_and(|c| !c.is_whitespace()) {
++            M::clear_hover_state(self, cx);
++            if self.diagnostic_popover.take().is_some() {
++                cx.notify();
++            }
++            return;
++        }
+         M::on_mouse_move(self, offset, event, window, cx);
+ 
+         if self.is_code_editor() {
+--- a/src/input/editor/search.rs
++++ b/src/input/editor/search.rs
+@@ -253,6 +253,16 @@
+         let range_utf16 = self.range_to_utf16(&range);
+         self.scroll_to(next.end, direction, cx);
+         self.replace_text_in_range_silent(Some(range_utf16), replacement, window, cx);
++        // Feather: on to the first match after the replacement. Keeping the
++        // same match index lands on the replacement itself when it contains
++        // the query (test -> nouveau_test gave nouveau_nouveau_test).
++        self.sync_search_matcher();
++        let after = range.start + replacement.len();
++        let matcher = &mut self.search_session.matcher;
++        let index = matcher.matched_ranges().iter().position(|r| r.start >= after);
++        if !matcher.matched_ranges().is_empty() {
++            matcher.set_current_match_index(index.unwrap_or(0));
++        }
+         true
+     }
+ 

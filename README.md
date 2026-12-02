@@ -41,6 +41,7 @@ Dans l'éditeur, les raccourcis d'édition de VSCode :
 | `ctrl-d` | sélectionner le mot, puis l'occurrence suivante (multi-curseur) |
 | `shift-alt-↑` `shift-alt-↓` | ajouter un curseur au-dessus, en dessous |
 | `ctrl-z` / `ctrl-shift-z` | annuler / rétablir (chaque commande ci-dessus s'annule d'un coup) |
+| `(` `[` `{` `"` `'` sur une sélection | l'entoure (la sélection reste sur le texte) |
 
 La fenêtre a une seule barre fine en haut (nom du projet et boutons de fenêtre, à la place de la barre du système) et une barre d'état en bas : branche git, langage du fichier, ligne et colonne du curseur.
 
@@ -77,7 +78,7 @@ Fournies avec Feather :
 | `header42` | `ctrl-alt-h` ajoute le header 42 (ou le remet à jour) en C, C++, Python, shell et Makefile ; « Updated » se met à jour quand tu enregistres un fichier modifié. Login : `$USER`, mail : `$MAIL` (sinon `login@student.42.fr`). |
 | `norminette` | Dans un `.c` ou un `.h` qui a un header 42, la norme vérifiée à l'ouverture et à chaque enregistrement, ses erreurs soulignées. Palette : « Norminette : vérifier le fichier » (sur n'importe quel fichier). Ne fait rien si norminette n'est pas installée. |
 | `lines42` | Dans un fichier qui a un header 42, les fonctions de plus de 25 lignes signalées à leur nom. Palette : « Lignes par fonction » donne le compte de chacune. |
-| `pytypes` | Python : palette, « typer » → « Python : typer le fichier » ajoute les annotations qui ne peuvent pas être fausses (`-> None`, les retours simples, `verbose: bool = False`…), « Python : typer plus » devine aussi d'après les noms ; `ctrl-z` annule. « Python : typer à chaque enregistrement » le fait comme un formateur (coupé par défaut ; activé jusqu'à la fermeture). S'appuie sur autotyping : `feather --install autotyping` (3 Mo, 30 Mo installé). |
+| `pytypes` | Python : palette, « typer » → « Python : typer le fichier » ajoute les annotations qui ne peuvent pas être fausses (`-> None`, les retours simples, `verbose: bool = False`…), « Python : typer plus » devine aussi d'après les noms et annote les variables dont la valeur ne laisse pas de doute (`coucou: str = "coucou"`, `tabbb: list[int] = [1, 4, 2]`) ; `ctrl-z` annule. « Python : typer à chaque enregistrement » le fait comme un formateur (coupé par défaut ; activé jusqu'à la fermeture). S'appuie sur autotyping : `feather --install autotyping` (3 Mo, 30 Mo installé). |
 | `verdant` | Le thème Verdant. |
 
 Seuls les fichiers qui ont un header 42 sont vérifiés tout seuls : un projet C qui n'est pas de 42 n'est pas couvert d'erreurs de norme.

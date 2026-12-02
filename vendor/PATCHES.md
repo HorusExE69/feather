@@ -13,7 +13,23 @@ published crate plus the change below, nothing else.
 gutter separator. The two lines side by side read as a stray space before
 every indented line.
 
-**The diff:** `vendor/gpui-base.patch`.
+**Second change (2 December 2026):** in a code editor, a pointer that is not
+over a visible character (past the end of a line, over blanks) opens no
+hover nor diagnostic popover and closes the open ones
+(`src/input/base/state.rs`, `on_mouse_move`).
+
+**Why:** the pointer resolves to the nearest character, so with the mouse far
+to the right of a line, the last word's popover opened from across the screen.
+
+**Third change (2 December 2026):** replacing a search match moves on to
+the first match after the replacement (`src/input/editor/search.rs`,
+`replace_current_search_match`).
+
+**Why:** the match index stayed the same, so when the replacement contains
+the query (test → nouveau_test) the next replace hit the replacement itself
+(nouveau_nouveau_test) instead of the next `test`.
+
+**The diff:** `vendor/gpui-base.patch` (all three changes).
 
 **When updating gpui-kit:** copy the matching `gpui-base` from the cargo
 registry (`$CARGO_HOME/registry/src/*/gpui-base-<version>`) over

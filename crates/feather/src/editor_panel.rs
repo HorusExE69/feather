@@ -41,7 +41,27 @@ actions!(
     ]
 );
 
+/// Python's `and`, `or`, `not`, `in`, `is` are operators for tree-sitter,
+/// like `+`, and no theme colors operators: they stayed plain. As keywords
+/// (VSCode colors them so), they take the keywords' color in every theme.
+fn python_word_operators_as_keywords() {
+    use gpui_kit::component::highlighter::LanguageRegistry;
+    let registry = LanguageRegistry::singleton();
+    let Some(mut config) = registry.language("python") else { return };
+    let words = ["\"and\"", "\"in\"", "\"is\"", "\"not\"", "\"or\"", "\"is not\"", "\"not in\""];
+    let mut query = config.highlights.to_string();
+    for word in words {
+        // Out of the operators' list...
+        query = query.replace(&format!("  {word}\n"), "");
+    }
+    // ...and in a list of their own.
+    query.push_str(&format!("\n[\n  {}\n] @keyword\n", words.join("\n  ")));
+    config.highlights = query.into();
+    registry.register("python", &config);
+}
+
 pub fn init(cx: &mut App) {
+    python_word_operators_as_keywords();
     let editor = Some("EditorPanel");
     cx.bind_keys([
         KeyBinding::new("ctrl-s", Save, None),
@@ -247,6 +267,39 @@ impl EditorPanel {
             }
             s.set_selected_range(caret..caret, cx);
         });
+    }
+
+    /// `(`, `[`, `{`, `"`, `'` or a backtick typed over a selection wraps
+    /// it (like VSCode) instead of replacing it; the selection stays on the
+    /// text. True when it did.
+    fn surround(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let m = &event.keystroke.modifiers;
+        if m.control || m.alt || m.platform {
+            return false;
+        }
+        let typed = event.keystroke.key_char.as_deref().unwrap_or(event.keystroke.key.as_str());
+        let close = match typed {
+            "(" => ")",
+            "[" => "]",
+            "{" => "}",
+            "\"" => "\"",
+            "'" => "'",
+            "`" => "`",
+            _ => return false,
+        };
+        let state = self.state.read(cx);
+        let range = state.selected_range();
+        if range.is_empty() {
+            return false;
+        }
+        let inner = state.text().slice(range.clone()).to_string();
+        let wrapped = format!("{typed}{inner}{close}");
+        let (start, len) = (range.start, inner.len());
+        self.state.update(cx, |s, cx| {
+            s.replace(wrapped, window, cx);
+            s.set_selected_range(start + typed.len()..start + typed.len() + len, cx);
+        });
+        true
     }
 
     /// Types `text` at the cursor (over the selection).
@@ -518,6 +571,13 @@ impl Render for EditorPanel {
             .relative()
             .size_full()
             .key_context("EditorPanel")
+            // Before the editor types the key: a bracket or a quote over a
+            // selection wraps it.
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.surround(event, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .on_prepaint(move |bounds, _, _| left_edge.set(Some(bounds.origin.x)))
             .on_action(cx.listener(|this, _: &Save, _, cx| this.save(cx)))
             .on_action(cx.listener(|this, _: &ToggleComment, window, cx| {

@@ -808,6 +808,37 @@ mod tests {
         assert!(matches!(&actions[..], [Action::Notify(s)] if s.contains("activés")));
     }
 
+    #[test]
+    fn pytypes_aggressive_types_variables_with_certain_literals() {
+        let mut extensions = Extensions::load(None, &[]);
+        let code = "def main():\n    coucou = \"coucou\"\n    tabbb = [1,4,2,7,5]\n    ratio = 0.5\n    flags = {\"a\": True}\n    empty = []\n    mixed = [1, \"a\"]\n    n = len(tabbb)\n    coucou = \"encore\"\n\n    print(coucou)\n";
+        let context = Context { language: "python".into(), text: code.into(), ..Default::default() };
+        let actions = extensions.run_command("pytypes.aggressive", &context).unwrap();
+        // With autotyping installed, it runs it first; without, the variables only.
+        let actions = match actions.into_iter().find(|a| matches!(a, Action::Run(_) | Action::SetText(_))) {
+            Some(Action::Run(request)) => extensions.finish_run(&request, run_program(&request), &context),
+            Some(other) => vec![other],
+            None => panic!("nothing done"),
+        };
+        let typed = actions.iter().find_map(|a| match a {
+            Action::SetText(t) => Some(t.clone()),
+            _ => None,
+        }).expect("typed");
+        for line in [
+            "    coucou: str = \"coucou\"",
+            "    tabbb: list[int] = [1,4,2,7,5]",
+            "    ratio: float = 0.5",
+            "    flags: dict[str, bool] = {\"a\": True}",
+            "    empty = []",
+            "    mixed = [1, \"a\"]",
+            "    n = len(tabbb)",
+            "    coucou = \"encore\"",
+        ] {
+            assert!(typed.lines().any(|l| l == line), "{line:?} in:\n{typed}");
+        }
+        assert!(typed.ends_with("print(coucou)\n"));
+    }
+
     /// With the real autotyping, installed by Feather:
     /// `cargo test real_autotyping -- --ignored`.
     #[test]
