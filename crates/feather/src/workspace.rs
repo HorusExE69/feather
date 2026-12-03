@@ -83,6 +83,8 @@ actions!(
         SyncConfig,
         InsertSnippet,
         OpenThemeCreator,
+        /// ctrl-shift-v in a Markdown file: its preview beside it.
+        MarkdownPreview,
     ]
 );
 
@@ -179,6 +181,7 @@ impl Global for ProjectOpener {}
 pub fn init(cx: &mut App) {
     explorer::init(cx);
     editor_panel::init(cx);
+    crate::pdf_view::init(cx);
 
     cx.bind_keys([
         KeyBinding::new("ctrl-`", ToggleTerminal, None),
@@ -189,6 +192,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-o", crate::welcome::OpenFileDialog, None),
         KeyBinding::new("ctrl-k ctrl-o", crate::welcome::OpenFolderDialog, None),
         KeyBinding::new("ctrl-n", crate::welcome::NewFile, None),
+        KeyBinding::new("ctrl-shift-v", MarkdownPreview, None),
         KeyBinding::new("ctrl-,", OpenSettings, None),
         KeyBinding::new("ctrl-shift-x", OpenExtensions, None),
         KeyBinding::new("ctrl-shift-f", SearchProject, None),
@@ -304,6 +308,8 @@ pub struct Workspace {
     /// The Extensions tab, likewise.
     extensions_page: Option<Entity<crate::extensions_page::ExtensionsPanel>>,
     theme_creator: Option<Entity<crate::theme_creator::ThemeCreator>>,
+    pdf_views: Vec<Entity<crate::pdf_view::PdfView>>,
+    previews: Vec<Entity<crate::markdown_view::MarkdownView>>,
     /// The project search tab, likewise.
     search_page: Option<Entity<crate::search_panel::SearchPanel>>,
     /// Zen mode: the regions that were open before it, to open them again.
@@ -343,6 +349,10 @@ impl Workspace {
         } else {
             dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default().into()
         };
+        // `feather sujet.pdf`: the viewer, not the PDF's bytes as text.
+        let is_pdf = |f: &PathBuf| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+        let pdf = file.clone().filter(is_pdf);
+        let file = file.filter(|f| !is_pdf(f));
         let editor = EditorPanel::new(file.clone(), window, cx);
         let terminal = TerminalPanel::new(dir.clone(), window, cx);
         let explorer = ExplorerPanel::new(dir.clone(), cx);
@@ -409,6 +419,8 @@ impl Workspace {
             settings_page: None,
             extensions_page: None,
             theme_creator: None,
+            pdf_views: Vec::new(),
+            previews: Vec::new(),
             search_page: None,
             zen: None,
             tab_mode,
@@ -458,13 +470,17 @@ impl Workspace {
             }
         });
         this._subscriptions.push(layout);
+        if let Some(pdf) = pdf {
+            this.open_pdf(pdf, window, cx);
+        }
         this
     }
 
     /// No file left in the code areas: an untitled editor with the welcome
     /// screen, focused when nothing else is.
     fn welcome_if_empty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editors.iter().any(|e| self.is_in_dock(e, cx)) {
+        // Anything in the center (a file, a PDF, a preview) is not empty.
+        if self.center_groups(cx).iter().any(|(_, panels)| !panels.is_empty()) {
             return;
         }
         let editor = EditorPanel::new(None, window, cx);
@@ -1034,6 +1050,59 @@ impl Workspace {
         self.reveal(page, DockPlacement::Center, window, cx);
     }
 
+    /// A PDF in the viewer, in the current code area (shown if already open).
+    fn open_pdf(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.pdf_views.retain(|v| self.dock.read(cx).panel(PanelId::from(v.entity_id())).is_some());
+        if let Some(view) = self.pdf_views.iter().find(|v| v.read(cx).path() == path).cloned() {
+            self.reveal(view, DockPlacement::Center, window, cx);
+            return;
+        }
+        let view = crate::pdf_view::PdfView::new(path, cx);
+        let target = self.current_group(window, cx);
+        let id = PanelId::from(view.entity_id());
+        self.dock.update(cx, |d, cx| {
+            d.add_panel_view(panel_handle(view.clone()), DockPlacement::Center, None, window, cx);
+            if let Some(node) = target {
+                d.move_panel(id, InsertTarget::Tabs { node, ix: None, activate: true }, window, cx);
+            }
+        });
+        self.pdf_views.push(view.clone());
+        // Like a file: it takes the untitled tab's place.
+        let blank: Vec<_> = self.editors.iter().filter(|e| e.read(cx).is_blank(cx) && self.is_in_dock(e, cx)).cloned().collect();
+        self.dock.update(cx, |d, cx| {
+            for old in blank {
+                d.remove_panel(old, window, cx);
+            }
+        });
+        self.reveal(view, DockPlacement::Center, window, cx);
+    }
+
+    /// ctrl-shift-v: the focused Markdown file's preview, beside it.
+    fn markdown_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.current_editor(window, cx) else { return };
+        if editor.read(cx).language() != "markdown" {
+            self.show_notice("L'aperçu est pour les fichiers Markdown (.md)", cx);
+            return;
+        }
+        self.previews.retain(|v| self.dock.read(cx).panel(PanelId::from(v.entity_id())).is_some());
+        if let Some(view) = self.previews.iter().find(|v| *v.read(cx).editor() == editor).cloned() {
+            self.reveal(view, DockPlacement::Center, window, cx);
+            return;
+        }
+        let view = crate::markdown_view::MarkdownView::new(editor.clone(), cx);
+        let id = PanelId::from(view.entity_id());
+        let node = self.group_of(&editor, cx);
+        self.dock.update(cx, |d, cx| {
+            d.add_panel_view(panel_handle(view.clone()), DockPlacement::Center, None, window, cx);
+            if let Some(node) = node {
+                d.move_panel(id, InsertTarget::Split { node, placement: Placement::Right, size: None }, window, cx);
+            }
+        });
+        self.previews.push(view);
+        // The focus stays in the editor: the preview follows the typing.
+        editor.focus_handle(cx).focus(window, cx);
+    }
+
     /// The theme creator, in a tab (one at a time).
     fn open_theme_creator(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dismiss_bubbles(cx);
@@ -1363,6 +1432,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let path = path.canonicalize().unwrap_or(path);
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+            self.open_pdf(path, window, cx);
+            return;
+        }
         // A file opened into a new area is opened for good.
         let preview =
             preview && split.is_none() && cx.global::<config::Settings>().tabs.mode == config::TabMode::Preview;
@@ -1843,6 +1916,7 @@ impl Workspace {
             c("Synchroniser la config maintenant", Box::new(SyncConfig)),
             c("Insérer un snippet…", Box::new(InsertSnippet)),
             c("Créer un thème (créateur de thème)", Box::new(OpenThemeCreator)),
+            c("Aperçu Markdown", Box::new(MarkdownPreview)),
             c("Ouvrir un fichier…", Box::new(crate::welcome::OpenFileDialog)),
             c("Ouvrir un dossier…", Box::new(crate::welcome::OpenFolderDialog)),
             c("Nouveau fichier", Box::new(crate::welcome::NewFile)),
@@ -2091,6 +2165,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings_page(window, cx)))
             .on_action(cx.listener(|this, _: &OpenExtensions, window, cx| this.open_extensions_page(window, cx)))
             .on_action(cx.listener(|this, _: &OpenThemeCreator, window, cx| this.open_theme_creator(window, cx)))
+            .on_action(cx.listener(|this, _: &MarkdownPreview, window, cx| this.markdown_preview(window, cx)))
             .on_action(cx.listener(|this, _: &SearchProject, window, cx| this.open_search_page(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleZen, window, cx| this.toggle_zen(window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettingsFile, window, cx| {
@@ -3726,7 +3801,7 @@ while True:
         let y = |cx: &mut VisualTestContext| cx.update(|_, cx| state.read(cx).scroll_y_f64());
         let size = cx.update(|window, _| window.viewport_size());
         let wheel = |cx: &mut VisualTestContext| {
-            cx.simulate_event(gpui_kit::ScrollWheelEvent {
+            cx.simulate_event(gpui_kit::ScrollEvent {
                 position: gpui_kit::point(size.width * 0.6, size.height * 0.3),
                 delta: gpui_kit::ScrollDelta::Lines(gpui_kit::point(0., -3.)),
                 ..Default::default()
@@ -3788,7 +3863,7 @@ while True:
         // scroll itself, so that only the caret could lag).
         cx.update(|_, cx| cx.set_reduce_motion(true));
         let size = cx.update(|window, _| window.viewport_size());
-        cx.simulate_event(gpui_kit::ScrollWheelEvent {
+        cx.simulate_event(gpui_kit::ScrollEvent {
             position: gpui_kit::point(size.width * 0.6, size.height * 0.3),
             delta: gpui_kit::ScrollDelta::Lines(gpui_kit::point(0., -1.)),
             ..Default::default()
@@ -3948,6 +4023,106 @@ while True:
         // The file it writes is a theme Feather reads back.
         let parsed: gpui_kit::component::ThemeConfig = toml::from_str(&text).expect("a valid theme file");
         assert_eq!(parsed.name.as_ref(), "Sombre (perso)");
+    }
+
+    /// A one-page PDF (a square), with a correct cross-reference table.
+    fn tiny_pdf() -> Vec<u8> {
+        pdf_with("10 10 80 80 re 0 0 1 rg f")
+    }
+
+    /// A one-page PDF drawing `content`, with Helvetica as /F1.
+    fn pdf_with(content: &str) -> Vec<u8> {
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R \
+             /Resources << /Font << /F1 5 0 R >> >> >>"
+                .to_string(),
+            format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        ];
+        let mut out = b"%PDF-1.4\n".to_vec();
+        let mut offsets = Vec::new();
+        for (i, body) in objects.iter().enumerate() {
+            offsets.push(out.len());
+            out.extend(format!("{} 0 obj\n{body}\nendobj\n", i + 1).as_bytes());
+        }
+        let xref = out.len();
+        out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+        for offset in offsets {
+            out.extend(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        out.extend(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
+        out
+    }
+
+    #[gpui_kit::test]
+    fn a_pdf_opens_in_the_viewer_with_its_pages(cx: &mut TestAppContext) {
+        let dir = project("pdf");
+        std::fs::write(dir.join("subject.pdf"), tiny_pdf()).unwrap();
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("subject.pdf"), window, cx)));
+        for _ in 0..50 {
+            cx.run_until_parked();
+            let shown = cx.update(|_, cx| workspace.read(cx).pdf_views.first().map(|v| v.read(cx).pages_shown()));
+            if shown == Some(1) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let views = cx.update(|_, cx| workspace.read(cx).pdf_views.len());
+        assert_eq!(views, 1, "a viewer, not an editor");
+        assert_eq!(cx.update(|_, cx| workspace.read(cx).pdf_views[0].read(cx).pages_shown()), 1, "its page drawn");
+        // Opening it again shows the same tab.
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("subject.pdf"), window, cx)));
+        assert_eq!(cx.update(|_, cx| workspace.read(cx).pdf_views.len()), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_pdfs_text_can_be_selected_and_copied(cx: &mut TestAppContext) {
+        let dir = project("pdf-text");
+        std::fs::write(dir.join("notes.pdf"), pdf_with("BT /F1 12 Tf 20 60 Td (Bonjour) Tj 0 -20 Td (le monde) Tj ET")).unwrap();
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("notes.pdf"), window, cx)));
+        let mut view = None;
+        for _ in 0..50 {
+            cx.run_until_parked();
+            view = cx.update(|_, cx| workspace.read(cx).pdf_views.first().filter(|v| v.read(cx).pages_shown() == 1).cloned());
+            if view.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let view = view.expect("the page drawn");
+        assert_eq!(cx.update(|_, cx| workspace.read(cx).center_groups(cx)).iter().map(|(_, p)| p.len()).sum::<usize>(), 1, "the PDF alone, no welcome tab");
+        cx.update(|_, cx| view.update(cx, |v, cx| v.select_all(cx)));
+        assert_eq!(cx.update(|_, cx| view.read(cx).selected_text()), "Bonjour\nle monde", "the words, spaced, line by line");
+        cx.update(|_, cx| view.update(cx, |v, cx| v.copy(cx)));
+        let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+        assert_eq!(copied.as_deref(), Some("Bonjour\nle monde"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_markdown_preview_opens_beside_and_follows_the_typing(cx: &mut TestAppContext) {
+        let dir = project("markdown");
+        std::fs::write(dir.join("README.md"), "# Titre\n").unwrap();
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("README.md"), window, cx)));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("ctrl-shift-v");
+        cx.run_until_parked();
+        let preview = cx.update(|_, cx| workspace.read(cx).previews.first().cloned()).expect("a preview");
+        assert_eq!(areas(&workspace, cx).len(), 2, "beside the file");
+        assert_eq!(focused(&workspace, cx), "editor", "the focus stays in the file");
+        cx.simulate_input("plus");
+        assert!(cx.update(|_, cx| preview.read(cx).text(cx)).contains("plus"));
+        // Again: the same preview.
+        cx.simulate_keystrokes("ctrl-shift-v");
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| workspace.read(cx).previews.len()), 1);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[gpui_kit::test]

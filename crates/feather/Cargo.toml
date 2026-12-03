@@ -5,6 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+# The PDF viewer: a pure-Rust renderer, the same on every system.
+hayro = "0.9"
 gpui-kit.workspace = true
 alacritty_terminal.workspace = true
 futures.workspace = true
