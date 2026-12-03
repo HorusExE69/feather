@@ -85,6 +85,8 @@ actions!(
         InsertSnippet,
         CreateSnippet,
         OpenThemeCreator,
+        /// ctrl-shift-g: the Git tab, beside the file list.
+        ShowGit,
         /// ctrl-shift-v in a Markdown file: its preview beside it.
         MarkdownPreview,
     ]
@@ -229,6 +231,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-shift-\\", OpenBelow, None),
         KeyBinding::new("ctrl-|", OpenBelow, None),
         KeyBinding::new("ctrl-shift-e", FocusExplorer, None),
+        KeyBinding::new("ctrl-shift-g", ShowGit, None),
         KeyBinding::new("ctrl-q", Quit, None),
         // Only in the editor: in the terminal, ctrl-w deletes the last word.
         KeyBinding::new("ctrl-w", CloseTab, Some("EditorPanel")),
@@ -283,6 +286,7 @@ pub struct Workspace {
     active_editor: Option<Entity<EditorPanel>>,
     terminal: Entity<TerminalPanel>,
     explorer: Entity<ExplorerPanel>,
+    git_panel: Entity<crate::git_panel::GitPanel>,
     /// The explorer's git marks are being read.
     reading_git: bool,
     /// Where the movable panels currently live.
@@ -364,6 +368,7 @@ impl Workspace {
         let editor = EditorPanel::new(file.clone(), window, cx);
         let terminal = TerminalPanel::new(dir.clone(), window, cx);
         let explorer = ExplorerPanel::new(dir.clone(), cx);
+        let git_panel = crate::git_panel::GitPanel::new(dir.clone(), window, cx);
 
         let mut skin = None;
         let tab_mode = Rc::new(Cell::new(config::TabMode::default()));
@@ -390,7 +395,11 @@ impl Workspace {
             // panel_handle carries each panel's title and close button to the
             // tab bar; a bare entity would show its internal name instead.
             let center = DockLayout::tabs().panel_view(panel_handle(editor.clone()), cx);
-            let left = DockLayout::tabs().panel_view(panel_handle(explorer.clone()), cx);
+            // The Git tab beside the file list, which shows first.
+            let left = DockLayout::tabs()
+                .panel_view(panel_handle(explorer.clone()), cx)
+                .panel_view(panel_handle(git_panel.clone()), cx)
+                .active_index(0);
             let bottom = DockLayout::tabs().panel_view(panel_handle(terminal.clone()), cx);
             area.set_center(center, window, cx);
             area.set_dock(DockPlacement::Left, left, window, cx);
@@ -412,12 +421,21 @@ impl Workspace {
             }
         });
 
+        let git_events = cx.subscribe_in(&git_panel, window, |this, _, event: &crate::git_panel::GitEvent, window, cx| {
+            match event {
+                crate::git_panel::GitEvent::Open(path) => this.open_file(path.clone(), window, cx),
+                crate::git_panel::GitEvent::Notice(text) if !text.is_empty() => this.show_notice(text.clone(), cx),
+                crate::git_panel::GitEvent::Notice(_) => {}
+            }
+        });
+
         let mut this = Self {
             dock,
             editors: Vec::new(),
             active_editor: None,
             terminal,
             explorer,
+            git_panel,
             reading_git: false,
             terminal_at: DockPlacement::Bottom,
             explorer_at: DockPlacement::Left,
@@ -444,7 +462,7 @@ impl Workspace {
             window_state: None,
             last_session: String::new(),
             bench: if bench { Bench::Warmup(30) } else { Bench::Off },
-            _subscriptions: vec![open_files],
+            _subscriptions: vec![open_files, git_events],
         };
         this.track_editor(editor.clone(), window, cx);
         editor.focus_handle(cx).focus(window, cx);
@@ -1769,6 +1787,7 @@ impl Workspace {
     /// The explorer's git marks, for every repository it shows, read off the
     /// interface's thread (one reading at a time).
     fn refresh_explorer_git(&mut self, cx: &mut Context<Self>) {
+        self.git_panel.update(cx, |g, cx| g.refresh(cx));
         if self.reading_git {
             return;
         }
@@ -1972,6 +1991,7 @@ impl Workspace {
             c(t("Créer un snippet (depuis la sélection)…"), Box::new(CreateSnippet)),
             c(t("Créer un thème (créateur de thème)"), Box::new(OpenThemeCreator)),
             c(t("Aperçu Markdown"), Box::new(MarkdownPreview)),
+            c(t("Git : afficher l'onglet"), Box::new(ShowGit)),
             c(t("Ouvrir un fichier…"), Box::new(crate::welcome::OpenFileDialog)),
             c(t("Ouvrir un dossier…"), Box::new(crate::welcome::OpenFolderDialog)),
             c(t("Nouveau fichier"), Box::new(crate::welcome::NewFile)),
@@ -2236,6 +2256,10 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings_page(window, cx)))
             .on_action(cx.listener(|this, _: &OpenExtensions, window, cx| this.open_extensions_page(window, cx)))
             .on_action(cx.listener(|this, _: &OpenThemeCreator, window, cx| this.open_theme_creator(window, cx)))
+            .on_action(cx.listener(|this, _: &ShowGit, window, cx| {
+                let panel = this.git_panel.clone();
+                this.reveal(panel, DockPlacement::Left, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &MarkdownPreview, window, cx| this.markdown_preview(window, cx)))
             .on_action(cx.listener(|this, _: &SearchProject, window, cx| this.open_search_page(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleZen, window, cx| this.toggle_zen(window, cx)))
@@ -4225,6 +4249,38 @@ while True:
         let roots = cx.update(|_, cx| workspace.read(cx).explorer.read(cx).roots().to_vec());
         assert_eq!(roots, vec![dir.join("sujet.pdf")], "the PDF alone, not its folder");
         assert_eq!(cx.update(|_, cx| workspace.read(cx).pdf_views.len()), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_git_tab_stages_and_commits(cx: &mut TestAppContext) {
+        let dir = project("git-tab").canonicalize().unwrap();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git").arg("-C").arg(&dir).args(args).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.name", "t"]);
+        git(&["config", "user.email", "t@t"]);
+        std::fs::write(dir.join("a.c"), "int a;\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "one"]);
+        std::fs::write(dir.join("a.c"), "int b;\n").unwrap();
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        let panel = cx.update(|_, cx| workspace.read(cx).git_panel.clone());
+        let status = |cx: &mut VisualTestContext| cx.update(|_, cx| panel.read(cx).status().cloned());
+        wait_until(cx, |cx| status(cx).is_some_and(|s| s.changes.len() == 1));
+        assert_eq!(status(cx).unwrap().changes[0].path, "a.c");
+
+        cx.update(|_, cx| panel.update(cx, |p, cx| p.stage(Some("a.c".into()), cx)));
+        wait_until(cx, |cx| status(cx).is_some_and(|s| s.staged.len() == 1 && s.changes.is_empty()));
+
+        cx.update(|window, cx| panel.update(cx, |p, cx| {
+            p.set_message("deux", window, cx);
+            p.commit(window, cx);
+        }));
+        wait_until(cx, |cx| status(cx).is_some_and(|s| s.staged.is_empty() && s.changes.is_empty()));
+        assert_eq!(git(&["log", "-1", "--format=%s"]).trim(), "deux");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

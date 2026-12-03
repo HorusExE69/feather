@@ -356,6 +356,28 @@ const EN: &[(&str, &str)] = &[
     ("Créer le snippet « {} »", "Create the snippet “{}”"),
     ("Snippet « {} » créé : tape-le puis Tab, ou prends-le dans l'autocomplétion", "Snippet “{}” created: type it then Tab, or pick it from the completion menu"),
     ("Créer un snippet (depuis la sélection)…", "Create a snippet (from the selection)…"),
+    // Git.
+    ("Message du commit", "Commit message"),
+    ("git : {}", "git: {}"),
+    ("Écris d'abord un message de commit", "Write a commit message first"),
+    ("Rien à commiter", "Nothing to commit"),
+    ("Commit fait", "Committed"),
+    ("Poussé", "Pushed"),
+    ("Récupéré", "Pulled"),
+    ("Retirer de l'index", "Unstage"),
+    ("Ajouter à l'index (git add)", "Stage (git add)"),
+    ("Ce dossier n'est pas un dépôt git.", "This folder is not a git repository."),
+    ("Pull", "Pull"),
+    ("Récupérer (git pull --ff-only)", "Pull (git pull --ff-only)"),
+    ("Push", "Push"),
+    ("Pousser (git push)", "Push (git push)"),
+    ("Commit (tout)", "Commit (all)"),
+    ("Commit", "Commit"),
+    ("git {}…", "git {}…"),
+    ("Indexés ({})", "Staged ({})"),
+    ("Modifications ({})", "Changes ({})"),
+    ("Rien de modifié depuis le dernier commit.", "Nothing changed since the last commit."),
+    ("Git : afficher l'onglet", "Git: show the tab"),
 ];
 
 #[cfg(test)]

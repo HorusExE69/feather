@@ -281,7 +281,7 @@ fn first_line(text: &str) -> &str {
 }
 
 /// Runs git in `dir`; its output (trimmed) or its error message.
-fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let mut child = Command::new("git")
         .arg("-C")
         .arg(dir)

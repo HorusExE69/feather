@@ -19,6 +19,7 @@ mod extensions;
 mod extensions_page;
 mod fuzzy;
 mod git_marks;
+mod git_panel;
 mod instance;
 mod lsp;
 mod markdown_view;
