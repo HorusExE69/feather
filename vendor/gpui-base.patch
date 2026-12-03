@@ -375,3 +375,125 @@
  pub type SharedHighlightStyleResolver = Arc<dyn HighlightStyleResolver>;
  pub type FoldIconRenderer = Rc<dyn Fn(usize, bool) -> AnyElement>;
  pub type FoldPlaceholderRenderer = Rc<dyn Fn(usize) -> AnyElement>;
+--- a/src/input/base/element.rs
++++ b/src/input/base/element.rs
+@@ -1729,7 +1729,8 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
+             .editor_invisible
+             .unwrap_or(state.editor_style.muted_foreground);
+ 
+-        let space_font_size = text_size.half();
++        // Feather: a dot that can be seen (half the size was a speck).
++        let space_font_size = text_size * 0.75;
+         let tab_font_size = text_size;
+ 
+         let space_text = SharedString::new_static("•");
+@@ -1747,7 +1748,8 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
+             None,
+         );
+ 
+-        let tab_text = SharedString::new_static("→");
++        // Feather: a tab is an arrow to a bar (⇥), like its key.
++        let tab_text = SharedString::new_static("⇥");
+         let tab = window.text_system().shape_line(
+             tab_text.clone(),
+             tab_font_size,
+@@ -2958,11 +2960,19 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
+                 px(0.)
+             };
+ 
++            // Feather: only the selection's part of this line, when asked.
++            let line_start = last_layout.visible_line_byte_offsets[vi];
++            let only = state.whitespaces_in_selection.then(|| {
++                let selected = state.selected_range();
++                let start = selected.start.clamp(line_start, line_start + line_text.len()) - line_start;
++                let end = selected.end.clamp(line_start, line_start + line_text.len()) - line_start;
++                start..end
++            });
+             let line_layout = LineLayout::new()
+                 .inline_lines(wrapped_lines)
+                 .wrap_indent(wrap_indent)
+                 .with_background(line_has_background)
+-                .with_whitespaces(whitespace_indicators.clone());
++                .with_whitespaces_in(whitespace_indicators.clone(), only);
+             lines.push(line_layout);
+ 
+             // +1 for the `\n`
+--- a/src/input/base/state.rs
++++ b/src/input/base/state.rs
+@@ -523,6 +523,8 @@ pub struct InputBaseState<M: InputModeKind> {
+     pub(super) autocorrect: Option<bool>,
+     pub(super) autocapitalize: Option<Autocapitalize>,
+     pub(super) show_whitespaces: bool,
++    /// Feather: whitespace marks only inside the selection.
++    pub(super) whitespaces_in_selection: bool,
+     /// This flag tells the renderer to prefer the end of the current visual line.
+     pub(crate) cursor_line_end_affinity: bool,
+     pub(super) pattern: Option<regex::Regex>,
+@@ -1044,6 +1046,7 @@ impl<M: InputModeKind> InputBaseState<M> {
+             autocorrect: None,
+             autocapitalize: None,
+             show_whitespaces: false,
++            whitespaces_in_selection: false,
+             loading: false,
+             pattern: None,
+             validate: None,
+@@ -1626,6 +1629,20 @@ impl<M: InputModeKind> InputBaseState<M> {
+         cx.notify();
+     }
+ 
++    /// Feather: with [`Self::set_show_whitespaces`], only the selection's
++    /// spaces and tabs are marked.
++    pub fn set_whitespaces_in_selection(&mut self, only: bool, cx: &mut Context<Self>) {
++        self.whitespaces_in_selection = only;
++        cx.notify();
++    }
++
++    /// Feather: both at once, without a window (from the settings).
++    pub fn set_whitespace_marks(&mut self, show: bool, in_selection: bool, cx: &mut Context<Self>) {
++        self.show_whitespaces = show;
++        self.whitespaces_in_selection = in_selection;
++        cx.notify();
++    }
++
+     /// Empty rows reserved below the last line of content ("scroll
+     /// beyond last line"), code-editor mode only. Mirrors VSCode's
+     /// `editor.scrollBeyondLastLine` / Zed's `scroll_beyond_last_line`.
+--- a/src/input/editor/display_map/text_wrapper.rs
++++ b/src/input/editor/display_map/text_wrapper.rs
+@@ -1453,7 +1453,20 @@ impl LineLayout {
+         self
+     }
+ 
+-    pub(crate) fn with_whitespaces(mut self, indicators: Option<WhitespaceIndicators>) -> Self {
++    pub(crate) fn with_whitespaces(self, indicators: Option<WhitespaceIndicators>) -> Self {
++        self.with_whitespaces_in(indicators, None)
++    }
++
++    /// Feather: [`Self::with_whitespaces`], only for the bytes `only` of
++    /// this line when given (an empty range marks nothing).
++    pub(crate) fn with_whitespaces_in(
++        mut self,
++        indicators: Option<WhitespaceIndicators>,
++        only: Option<Range<usize>>,
++    ) -> Self {
++        if only.as_ref().is_some_and(|r| r.is_empty()) {
++            return self;
++        }
+         self.whitespace_indicators = indicators;
+         let Some(indicators) = self.whitespace_indicators.as_ref() else {
+             return self;
+@@ -1461,8 +1474,14 @@ impl LineLayout {
+ 
+         let space_indicator_offset = indicators.space.width.half();
+ 
++        let mut row_start = 0;
+         for (line_index, wrapped_line) in self.wrapped_lines.iter().enumerate() {
++            let this_row = row_start;
++            row_start += wrapped_line.len;
+             for (relative_offset, c) in wrapped_line.text.char_indices() {
++                if only.as_ref().is_some_and(|r| !r.contains(&(this_row + relative_offset))) {
++                    continue;
++                }
+                 if matches!(c, ' ' | '\t') {
+                     let is_tab = c == '\t';
+                     let start_x = wrapped_line.x_for_index(relative_offset);

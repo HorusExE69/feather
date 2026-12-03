@@ -69,7 +69,19 @@ string; Feather's filter gives the prefix letters the keywords' color.
 gpui-component's highlighter is not vendored, so the runs are reworked
 after it.
 
-**The diff:** `vendor/gpui-base.patch` (all seven changes).
+**Eighth change (3 December 2026):** spaces and tabs shown only in the
+selection: the field `whitespaces_in_selection` and the setters
+`set_whitespaces_in_selection` / `set_whitespace_marks` in `state.rs`;
+`LineLayout::with_whitespaces_in` in `text_wrapper.rs` marks only a byte
+range of the line, which `layout_lines` (`element.rs`) takes from the
+selection. A tab is drawn `⇥` instead of `→`, a space's dot at 3/4 of the
+text size instead of half.
+
+**Why:** Feather's `[editor] whitespace = "selection"` (like VSCode's
+default): gpui-kit only had all or nothing.
+
+**The diff:** `vendor/gpui-base.patch` (all eight changes; the eighth is
+appended after the others, for the same files).
 
 **When updating gpui-kit:** copy the matching `gpui-base` from the cargo
 registry (`$CARGO_HOME/registry/src/*/gpui-base-<version>`) over

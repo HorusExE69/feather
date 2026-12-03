@@ -41,6 +41,17 @@ pub struct EditorSettings {
     pub accept_completion: AcceptCompletion,
     /// Arrows at the top and bottom of the code for errors out of sight.
     pub error_arrows: bool,
+    /// Spaces (•) and tabs (⇥) shown: in the selection, always, never.
+    pub whitespace: Whitespace,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Whitespace {
+    #[default]
+    Selection,
+    Always,
+    Never,
 }
 
 impl Default for EditorSettings {
@@ -51,6 +62,7 @@ impl Default for EditorSettings {
             autosave_delay_ms: 1000,
             accept_completion: AcceptCompletion::default(),
             error_arrows: true,
+            whitespace: Whitespace::default(),
         }
     }
 }
@@ -426,6 +438,9 @@ accept_completion = "tab"
 # Flèches en haut et en bas du code pour les erreurs hors de l'écran (plus
 # à droite, plus loin). Palette : « Afficher ou masquer les flèches d'erreurs ».
 error_arrows = true
+# Les espaces (•) et les tabulations (⇥) visibles : "selection" (dans la
+# sélection), "always" (partout) ou "never".
+whitespace = "selection"
 
 [terminal]
 font_family = "JetBrainsMono Nerd Font"

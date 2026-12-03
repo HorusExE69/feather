@@ -1453,7 +1453,20 @@ impl LineLayout {
         self
     }
 
-    pub(crate) fn with_whitespaces(mut self, indicators: Option<WhitespaceIndicators>) -> Self {
+    pub(crate) fn with_whitespaces(self, indicators: Option<WhitespaceIndicators>) -> Self {
+        self.with_whitespaces_in(indicators, None)
+    }
+
+    /// Feather: [`Self::with_whitespaces`], only for the bytes `only` of
+    /// this line when given (an empty range marks nothing).
+    pub(crate) fn with_whitespaces_in(
+        mut self,
+        indicators: Option<WhitespaceIndicators>,
+        only: Option<Range<usize>>,
+    ) -> Self {
+        if only.as_ref().is_some_and(|r| r.is_empty()) {
+            return self;
+        }
         self.whitespace_indicators = indicators;
         let Some(indicators) = self.whitespace_indicators.as_ref() else {
             return self;
@@ -1461,8 +1474,14 @@ impl LineLayout {
 
         let space_indicator_offset = indicators.space.width.half();
 
+        let mut row_start = 0;
         for (line_index, wrapped_line) in self.wrapped_lines.iter().enumerate() {
+            let this_row = row_start;
+            row_start += wrapped_line.len;
             for (relative_offset, c) in wrapped_line.text.char_indices() {
+                if only.as_ref().is_some_and(|r| !r.contains(&(this_row + relative_offset))) {
+                    continue;
+                }
                 if matches!(c, ' ' | '\t') {
                     let is_tab = c == '\t';
                     let start_x = wrapped_line.x_for_index(relative_offset);

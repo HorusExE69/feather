@@ -1729,7 +1729,8 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             .editor_invisible
             .unwrap_or(state.editor_style.muted_foreground);
 
-        let space_font_size = text_size.half();
+        // Feather: a dot that can be seen (half the size was a speck).
+        let space_font_size = text_size * 0.75;
         let tab_font_size = text_size;
 
         let space_text = SharedString::new_static("•");
@@ -1747,7 +1748,8 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             None,
         );
 
-        let tab_text = SharedString::new_static("→");
+        // Feather: a tab is an arrow to a bar (⇥), like its key.
+        let tab_text = SharedString::new_static("⇥");
         let tab = window.text_system().shape_line(
             tab_text.clone(),
             tab_font_size,
@@ -2958,11 +2960,19 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 px(0.)
             };
 
+            // Feather: only the selection's part of this line, when asked.
+            let line_start = last_layout.visible_line_byte_offsets[vi];
+            let only = state.whitespaces_in_selection.then(|| {
+                let selected = state.selected_range();
+                let start = selected.start.clamp(line_start, line_start + line_text.len()) - line_start;
+                let end = selected.end.clamp(line_start, line_start + line_text.len()) - line_start;
+                start..end
+            });
             let line_layout = LineLayout::new()
                 .inline_lines(wrapped_lines)
                 .wrap_indent(wrap_indent)
                 .with_background(line_has_background)
-                .with_whitespaces(whitespace_indicators.clone());
+                .with_whitespaces_in(whitespace_indicators.clone(), only);
             lines.push(line_layout);
 
             // +1 for the `\n`

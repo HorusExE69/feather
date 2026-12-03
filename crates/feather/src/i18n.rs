@@ -346,6 +346,11 @@ const EN: &[(&str, &str)] = &[
     ("La langue de l'interface. Les fenêtres déjà ouvertes gardent certains noms jusqu'à leur réouverture.", "The interface's language. Windows already open keep a few names until they are reopened."),
     // Accueil.
     ("Accueil", "Welcome"),
+    // Espaces visibles.
+    ("Dans la sélection", "In the selection"),
+    ("Toujours", "Always"),
+    ("Espaces et tabulations visibles", "Visible spaces and tabs"),
+    ("Un point pour chaque espace, ⇥ pour chaque tabulation.", "A dot for each space, ⇥ for each tab."),
 ];
 
 #[cfg(test)]

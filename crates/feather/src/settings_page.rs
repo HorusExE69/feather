@@ -189,6 +189,22 @@ fn editor_page() -> SettingPage {
         },
         |value: SharedString, cx| set(&["editor", "accept_completion"], toml_edit::value(value.as_ref()), cx),
     );
+    let whitespace = SettingField::dropdown(
+        vec![
+            ("selection".into(), t("Dans la sélection").into()),
+            ("always".into(), t("Toujours").into()),
+            ("never".into(), t("Jamais").into()),
+        ],
+        |cx| {
+            match settings(cx).editor.whitespace {
+                config::Whitespace::Selection => "selection",
+                config::Whitespace::Always => "always",
+                config::Whitespace::Never => "never",
+            }
+            .into()
+        },
+        |value: SharedString, cx| set(&["editor", "whitespace"], toml_edit::value(value.as_ref()), cx),
+    );
     SettingPage::new(t("Éditeur")).group(
         SettingGroup::new()
             .item(SettingItem::new(t("Onglets"), tabs).description(
@@ -198,6 +214,7 @@ fn editor_page() -> SettingPage {
             .item(SettingItem::new(t("Taille"), size))
             .item(SettingItem::new(t("Sauvegarde automatique"), autosave).description(t("Enregistre tout seul après la dernière frappe.")))
             .item(SettingItem::new(t("Délai de sauvegarde (ms)"), delay))
+            .item(SettingItem::new(t("Espaces et tabulations visibles"), whitespace).description(t("Un point pour chaque espace, ⇥ pour chaque tabulation.")))
             .item(SettingItem::new(t("Flèches d'erreurs"), arrows).description(
                 t("En haut et en bas du code, pour les erreurs hors de l'écran : plus à droite, plus loin."),
             ))

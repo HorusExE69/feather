@@ -275,6 +275,15 @@ fn changed_part<'a>(old: &str, new: &'a str) -> Option<(std::ops::Range<usize>, 
     Some((start..old.len() - end, &new[start..new.len() - end]))
 }
 
+/// settings.toml's editor.whitespace: (marks shown, only in the selection).
+fn whitespace_marks(cx: &App) -> (bool, bool) {
+    match cx.global::<Settings>().editor.whitespace {
+        crate::config::Whitespace::Selection => (true, true),
+        crate::config::Whitespace::Always => (true, false),
+        crate::config::Whitespace::Never => (false, false),
+    }
+}
+
 /// Tree-sitter language for a file.
 fn language_for(path: &Path) -> &'static str {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -314,6 +323,8 @@ impl EditorPanel {
                     .soft_wrap(false)
                     .default_value(text)
             });
+            let (show, in_selection) = whitespace_marks(cx);
+            state.update(cx, |s, cx| s.set_whitespace_marks(show, in_selection, cx));
             if language == "python" {
                 state.update(cx, |s, cx| s.set_style_filter(Some(Rc::new(python_string_prefixes)), cx));
             } else if matches!(language, "c" | "cpp") {
@@ -744,7 +755,11 @@ impl EditorPanel {
     /// Follows settings.toml: the indentation of this file's language.
     pub fn apply_settings(&mut self, cx: &mut Context<Self>) {
         let indent = cx.global::<Settings>().indent(self.language);
-        self.state.update(cx, |s, cx| s.set_tab_size(indent, cx));
+        let (show, in_selection) = whitespace_marks(cx);
+        self.state.update(cx, |s, cx| {
+            s.set_tab_size(indent, cx);
+            s.set_whitespace_marks(show, in_selection, cx);
+        });
         // The error arrows may have been turned on or off.
         cx.notify();
     }

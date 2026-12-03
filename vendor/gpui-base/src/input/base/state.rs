@@ -523,6 +523,8 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) autocorrect: Option<bool>,
     pub(super) autocapitalize: Option<Autocapitalize>,
     pub(super) show_whitespaces: bool,
+    /// Feather: whitespace marks only inside the selection.
+    pub(super) whitespaces_in_selection: bool,
     /// This flag tells the renderer to prefer the end of the current visual line.
     pub(crate) cursor_line_end_affinity: bool,
     pub(super) pattern: Option<regex::Regex>,
@@ -1044,6 +1046,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             autocorrect: None,
             autocapitalize: None,
             show_whitespaces: false,
+            whitespaces_in_selection: false,
             loading: false,
             pattern: None,
             validate: None,
@@ -1623,6 +1626,20 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// Update whether to show whitespace characters.
     pub fn set_show_whitespaces(&mut self, show: bool, _: &mut Window, cx: &mut Context<Self>) {
         self.show_whitespaces = show;
+        cx.notify();
+    }
+
+    /// Feather: with [`Self::set_show_whitespaces`], only the selection's
+    /// spaces and tabs are marked.
+    pub fn set_whitespaces_in_selection(&mut self, only: bool, cx: &mut Context<Self>) {
+        self.whitespaces_in_selection = only;
+        cx.notify();
+    }
+
+    /// Feather: both at once, without a window (from the settings).
+    pub fn set_whitespace_marks(&mut self, show: bool, in_selection: bool, cx: &mut Context<Self>) {
+        self.show_whitespaces = show;
+        self.whitespaces_in_selection = in_selection;
         cx.notify();
     }
 
