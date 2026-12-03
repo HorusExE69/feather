@@ -354,6 +354,8 @@ impl Workspace {
         // `feather sujet.pdf`: the viewer, not the PDF's bytes as text.
         let is_pdf = |f: &PathBuf| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
         let pdf = file.clone().filter(is_pdf);
+        // The file opened alone, PDF or not: the file list shows just it.
+        let alone = file.clone();
         let file = file.filter(|f| !is_pdf(f));
         let editor = EditorPanel::new(file.clone(), window, cx);
         let terminal = TerminalPanel::new(dir.clone(), window, cx);
@@ -456,7 +458,7 @@ impl Workspace {
         this.apply_settings(window, cx);
         this.keep_session(window, cx);
         // A file opened alone: the file list shows it, not its whole folder.
-        if let Some(file) = &file {
+        if let Some(file) = &alone {
             let file = file.canonicalize().unwrap_or_else(|_| file.clone());
             this.explorer.update(cx, |x, cx| x.show_only(file, cx));
         }
@@ -4140,6 +4142,24 @@ while True:
         wait_until(cx, |cx| state(cx, "new.c").is_some());
         assert_eq!(state(cx, "new.c"), Some(crate::git_marks::FileState::Untracked));
         assert_eq!(state(cx, "old.c"), Some(crate::git_marks::FileState::Modified));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_pdf_opened_alone_lists_only_itself(cx: &mut TestAppContext) {
+        let dir = project("pdf-alone").canonicalize().unwrap();
+        std::fs::write(dir.join("sujet.pdf"), tiny_pdf()).unwrap();
+        std::fs::write(dir.join("other.c"), "int x;\n").unwrap();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            init(cx);
+        });
+        let (workspace, cx) =
+            cx.add_window_view(|window, cx| Workspace::new(Some(dir.join("sujet.pdf")), false, window, cx));
+        cx.run_until_parked();
+        let roots = cx.update(|_, cx| workspace.read(cx).explorer.read(cx).roots().to_vec());
+        assert_eq!(roots, vec![dir.join("sujet.pdf")], "the PDF alone, not its folder");
+        assert_eq!(cx.update(|_, cx| workspace.read(cx).pdf_views.len()), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

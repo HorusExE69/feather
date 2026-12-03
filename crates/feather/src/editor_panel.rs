@@ -13,7 +13,8 @@ use std::{
 
 use gpui_kit::{
     component::{
-        ActiveTheme as _, ElementExt as _,
+        ActiveTheme as _, ElementExt as _, Sizable as _,
+        button::{Button, ButtonVariants as _},
         dock::{BasePanel, Panel, PanelEvent},
         input::{Editor, EditorState, GoToDefinition, GutterStyle, InputEvent, RopeExt as _, ShowCompletions},
     },
@@ -913,6 +914,19 @@ impl Render for EditorPanel {
                     .gutter_style(GutterStyle::default().with_gap(GUTTER_GAP)),
             )
             .children(arrows)
+            // A Markdown file: its preview a click away (ctrl-shift-v).
+            .when(self.language() == "markdown", |this| {
+                this.child(
+                    div().absolute().top_1().right_4().child(
+                        Button::new("markdown-preview")
+                            .label("Aperçu")
+                            .small()
+                            .ghost()
+                            .tooltip("Aperçu du Markdown, à côté (ctrl-shift-v)")
+                            .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::workspace::MarkdownPreview), cx)),
+                    ),
+                )
+            })
             .when_some(self.welcome.as_ref().filter(|_| self.is_blank(cx)), |this, (project, recent)| {
                 this.child(crate::welcome::render(*project, recent, cx))
             })
