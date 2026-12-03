@@ -256,6 +256,25 @@ fn placeholders(text: &str) -> Vec<std::ops::Range<usize>> {
     found
 }
 
+/// What turns `old` into `new`: the byte range of `old` to replace and its
+/// replacement (between the common start and the common end, cut at
+/// characters). `None` when they are the same.
+fn changed_part<'a>(old: &str, new: &'a str) -> Option<(std::ops::Range<usize>, &'a str)> {
+    if old == new {
+        return None;
+    }
+    let mut start = old.bytes().zip(new.bytes()).take_while(|(a, b)| a == b).count();
+    while !old.is_char_boundary(start) || !new.is_char_boundary(start) {
+        start -= 1;
+    }
+    let room = old.len().min(new.len()) - start;
+    let mut end = old.bytes().rev().zip(new.bytes().rev()).take(room).take_while(|(a, b)| a == b).count();
+    while !old.is_char_boundary(old.len() - end) || !new.is_char_boundary(new.len() - end) {
+        end -= 1;
+    }
+    Some((start..old.len() - end, &new[start..new.len() - end]))
+}
+
 /// Tree-sitter language for a file.
 fn language_for(path: &Path) -> &'static str {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -425,7 +444,7 @@ impl EditorPanel {
         cx.notify();
     }
 
-    #[cfg(test)]
+    /// The welcome page, nobody typed in it yet.
     pub fn is_welcome(&self, cx: &App) -> bool {
         self.welcome.is_some() && self.is_blank(cx)
     }
@@ -482,18 +501,39 @@ impl EditorPanel {
     /// where it was. Nothing happens when the text is the same.
     pub fn replace_all(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
-        if state.text().to_string() == text {
+        let old = state.text().to_string();
+        let Some((range, middle)) = changed_part(&old, text) else { return };
+        // Any edit closes the completion menu: an extension's change (the 42
+        // header's "Updated") waits for the next save rather than take the
+        // menu away while you choose.
+        if state.completion_menu_state().open {
             return;
         }
-        let (len, cursor) = (state.text().len(), state.cursor());
-        self.state.update(cx, |s, cx| {
-            s.set_selected_range(0..len, cx);
-            s.replace(text.to_string(), window, cx);
-            let mut caret = cursor.min(text.len());
-            while !text.is_char_boundary(caret) {
-                caret -= 1;
+        // Only the part that changed: the rest keeps its colors (rewriting
+        // everything made the code flash uncolored), the selection stays.
+        let selection = state.selected_range();
+        let delta = middle.len() as isize - range.len() as isize;
+        let shift = |at: usize| {
+            if at >= range.end {
+                (at as isize + delta) as usize
+            } else if at > range.start {
+                range.start + middle.len().min(at - range.start)
+            } else {
+                at
             }
-            s.set_selected_range(caret..caret, cx);
+        };
+        let kept = shift(selection.start)..shift(selection.end);
+        self.state.update(cx, |s, cx| {
+            s.set_selected_range(range.clone(), cx);
+            s.replace(middle.to_string(), window, cx);
+            let clip = |mut at: usize| {
+                at = at.min(text.len());
+                while !text.is_char_boundary(at) {
+                    at -= 1;
+                }
+                at
+            };
+            s.set_selected_range(clip(kept.start)..clip(kept.end), cx);
         });
     }
 
@@ -784,7 +824,11 @@ impl EditorPanel {
         });
     }
 
-    fn tab_label(&self) -> SharedString {
+    fn tab_label(&self, cx: &App) -> SharedString {
+        // The welcome screen is a page, not an untitled file.
+        if self.welcome.is_some() && self.is_blank(cx) {
+            return t("Accueil").into();
+        }
         if self.is_dirty() { format!("{} ●", self.name).into() } else { self.name.clone() }
     }
 }
@@ -801,13 +845,13 @@ impl BasePanel for EditorPanel {
 }
 
 impl Panel for EditorPanel {
-    fn tab_name(&self, _: &App) -> Option<SharedString> {
-        Some(self.tab_label())
+    fn tab_name(&self, cx: &App) -> Option<SharedString> {
+        Some(self.tab_label(cx))
     }
 
-    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // A preview tab is in italics, like in VSCode.
-        div().when(self.preview, |d| d.italic()).child(self.tab_label())
+        div().when(self.preview, |d| d.italic()).child(self.tab_label(cx))
     }
 
     fn inner_padding(&self, _: &App) -> bool {
@@ -945,6 +989,19 @@ mod tests {
     use std::path::Path;
 
     use super::language_for;
+
+    #[test]
+    fn only_the_changed_part_is_replaced() {
+        use super::changed_part;
+        assert_eq!(changed_part("abc", "abc"), None);
+        let old = "/* Updated: 10:00 */\nint x;\n";
+        let new = "/* Updated: 10:05 */\nint x;\n";
+        let (range, middle) = changed_part(old, new).unwrap();
+        assert_eq!((&old[range.clone()], middle), ("0", "5"), "one digit, not the whole text");
+        assert_eq!(changed_part("aéb", "aèb"), Some((1..3, "è")), "cut at characters");
+        assert_eq!(changed_part("aaa", "aaaa"), Some((3..3, "a")));
+        assert_eq!(changed_part("abcd", "ad"), Some((1..3, "")));
+    }
 
     #[test]
     fn c_placeholders_and_escapes_are_found() {

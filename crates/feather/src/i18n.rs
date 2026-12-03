@@ -344,6 +344,8 @@ const EN: &[(&str, &str)] = &[
     // Langue.
     ("Langue", "Language"),
     ("La langue de l'interface. Les fenêtres déjà ouvertes gardent certains noms jusqu'à leur réouverture.", "The interface's language. Windows already open keep a few names until they are reopened."),
+    // Accueil.
+    ("Accueil", "Welcome"),
 ];
 
 #[cfg(test)]

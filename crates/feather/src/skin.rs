@@ -133,13 +133,16 @@ impl FeatherTabGroups {
                 .on_drop(move |drag: &DragPanel, window, cx| target.drop_panel(drag.clone(), None, true, window, cx));
         }
 
+        let first_visible = group.panels().iter().position(|p| p.visible(cx)).unwrap_or(0);
         for (ix, panel) in group.panels().iter().enumerate() {
             if !panel.visible(cx) {
                 continue;
             }
             let handle = PanelHandle::of(panel);
             let id = panel.panel_id(cx);
+            let first = ix == first_visible;
             let tab = if Some(id) == displayed {
+                let closable = group.is_panel_closable(id, cx);
                 let title = match handle {
                     Some(handle) => handle.title(window, cx),
                     None => SharedString::from(panel.panel_name(cx)).into_any_element(),
@@ -152,15 +155,18 @@ impl FeatherTabGroups {
                     .items_center()
                     .gap_1()
                     .pl_3()
-                    .pr_1()
+                    // Without a close button, as much room on the right as on
+                    // the left: the name is centered.
+                    .map(|d| if closable { d.pr_1() } else { d.pr_3() })
                     .bg(active_bg)
                     .text_color(active_fg)
-                    .border_l_1()
+                    // First in the bar, the panel's edge is already its border.
+                    .when(!first, |d| d.border_l_1())
                     .border_r_1()
                     .border_color(border)
                     .whitespace_nowrap()
                     .child(title)
-                    .when(group.is_panel_closable(id, cx), |d| {
+                    .when(closable, |d| {
                         let group = group.clone();
                         d.child(
                             Button::new(("compact-close", ix))

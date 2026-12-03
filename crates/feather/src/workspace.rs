@@ -1153,7 +1153,8 @@ impl Workspace {
         let preset: Option<SharedString> = config::active_preset(cx).map(|name| format!("preset {name}").into());
         let install = lsp::install_status(cx);
         let primary = theme.primary;
-        let editor = self.active_editor.as_ref().filter(|e| self.is_in_dock(e, cx));
+        // The welcome page is not a file: nothing about it in the bar.
+        let editor = self.active_editor.as_ref().filter(|e| self.is_in_dock(e, cx) && !e.read(cx).is_welcome(cx));
         let (indent, language, position) = match editor {
             Some(e) => {
                 let e = e.read(cx);

@@ -138,6 +138,8 @@ pub fn render(project: bool, recent: &[PathBuf], cx: &App) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
+        // Opaque: the empty file underneath (where typing goes) stays hidden.
+        .bg(theme.background)
         .child(column)
         .into_any_element()
 }
