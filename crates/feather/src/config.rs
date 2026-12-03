@@ -91,6 +91,8 @@ pub struct UiSettings {
     pub opacity: Option<f32>,
     /// Smooth wheel scrolling and gpui-kit's transitions (on when absent).
     pub animations: Option<bool>,
+    /// "fr" (when absent), "en", or "system" (see i18n.rs).
+    pub language: Option<String>,
 }
 
 impl UiSettings {
@@ -440,6 +442,8 @@ zoom = 0
 # Animations (curseur, régions et défilement fluides, transitions des menus) : false
 # pour tout couper.
 # animations = false
+# Langue de l'interface : "fr", "en" (anglais) ou "system" (celle du système).
+# language = "fr"
 
 [tabs]
 # Onglets : "normal" (un onglet par fichier), "preview" (comme VSCode : un
@@ -852,6 +856,7 @@ pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
     }
     Theme::change(mode, None, cx);
     cx.set_reduce_motion(!settings.ui.animations());
+    cx.set_global(crate::i18n::Lang::from_setting(settings.ui.language.as_deref().unwrap_or("fr")));
     let ui_size = settings.ui.font_size.unwrap_or(ui_default_font_size(cx)).max(8.);
     let theme = Theme::global_mut(cx);
     theme.mono_font_family = settings.editor.font_family.clone().into();

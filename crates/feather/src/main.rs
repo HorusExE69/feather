@@ -26,10 +26,13 @@ mod perf;
 mod problems;
 mod search;
 mod search_panel;
+mod i18n;
 mod session;
 mod sync;
+mod welcome;
 mod settings_page;
 mod skin;
+mod snippets;
 mod terminal;
 mod workspace;
 
@@ -122,6 +125,13 @@ fn main() {
         cx.set_global(config::ActivePreset(preset));
         workspace::init(cx);
         cx.set_global(OpenWindows(Vec::new()));
+        // The welcome screen's folders: their own window, like `feather DIR`.
+        cx.set_global(workspace::ProjectOpener(std::rc::Rc::new(|path, cx| {
+            open_request(
+                instance::Request { path, new_window: false, add: false, build: String::new() },
+                cx,
+            )
+        })));
         // Config sync ([sync] repo): its messages go to every window.
         sync::start(
             |text, cx| {
@@ -272,13 +282,13 @@ fn open_request(request: instance::Request, cx: &mut App) {
     let windows = cx.global::<OpenWindows>().0.clone();
     let projects: Vec<(usize, PathBuf)> =
         windows.iter().enumerate().map(|(ix, (_, workspace))| (ix, workspace.read(cx).project_root())).collect();
-    if request.add && request.path.is_dir() {
-        // The window last in front gets the folder.
+    if request.add && request.path.exists() {
+        // The window last in front gets the folder or the file.
         let last = windows.iter().max_by_key(|(_, workspace)| workspace.read(cx).last_active).cloned();
         if let Some((window, workspace)) = last {
             let _ = window.update(cx, |_, window, cx| {
                 window.activate_window();
-                workspace.update(cx, |w, cx| w.add_folder(request.path.clone(), cx));
+                workspace.update(cx, |w, cx| w.add_path(request.path.clone(), window, cx));
             });
             return;
         }

@@ -110,6 +110,12 @@ pub struct EditorPanel {
     git_marks: Option<gpui_kit::component::input::GutterDecorationCollection>,
     /// The last changes shown, to redraw them only when they change.
     git_changes: Vec<crate::git_marks::Change>,
+    /// The untitled editor shown when nothing is open: the welcome screen
+    /// over it while it stays empty (`project`: ctrl-p has a folder to
+    /// search; the recent projects).
+    welcome: Option<(bool, Vec<PathBuf>)>,
+    /// A snippet being filled: Tab goes to its next field.
+    snippet: Option<crate::snippets::Session>,
 }
 
 /// Tree-sitter language for a file.
@@ -179,6 +185,8 @@ impl EditorPanel {
                 _redraw: redraw,
                 git_marks: None,
                 git_changes: Vec::new(),
+                welcome: None,
+                snippet: None,
             }
         })
     }
@@ -206,6 +214,77 @@ impl EditorPanel {
             self.preview = preview;
             cx.notify();
         }
+    }
+
+    /// Tab: the next field of the snippet being filled, or the snippet whose
+    /// prefix is the word before the cursor. False: Tab does what it does.
+    fn tab_snippet(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let state = self.state.read(cx);
+        let range = state.selected_range();
+        let text = state.value().to_string();
+        if let Some(session) = &mut self.snippet {
+            match session.next(text.len(), range.end) {
+                Some(stop) => {
+                    if session.is_last() {
+                        self.snippet = None;
+                    }
+                    self.state.update(cx, |s, cx| s.set_selected_range(stop, cx));
+                    return true;
+                }
+                None => self.snippet = None,
+            }
+        }
+        if !range.is_empty() {
+            return false;
+        }
+        let word = crate::snippets::word_before(&text, range.end);
+        if word.is_empty() {
+            return false;
+        }
+        let dir = crate::config::loaded_dir(cx);
+        let (snippets, _) = crate::snippets::for_language(dir.as_deref(), self.language);
+        let Some(snippet) = snippets.into_iter().find(|s| s.prefix == text[word.clone()]) else { return false };
+        self.insert_snippet(word, &snippet.body, window, cx);
+        true
+    }
+
+    /// Puts a snippet in place of `replace` (a prefix, or the cursor) and
+    /// selects its first field.
+    pub fn insert_snippet(&mut self, replace: std::ops::Range<usize>, body: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.state.read(cx).value().to_string();
+        let line_start = text[..replace.start].rfind('\n').map_or(0, |i| i + 1);
+        let indent: String = text[line_start..replace.start].chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+        let step = cx.global::<Settings>().indent(self.language);
+        let unit = if step.hard_tabs { "\t".to_string() } else { " ".repeat(step.tab_size) };
+        let expanded = crate::snippets::expand(
+            body,
+            &crate::snippets::Context { indent: &indent, unit: &unit, file: self.path.as_deref() },
+        );
+        let length = text.len() - replace.len() + expanded.text.len();
+        let stops: Vec<_> = expanded.stops.iter().map(|r| r.start + replace.start..r.end + replace.start).collect();
+        self.state.update(cx, |s, cx| {
+            s.set_selected_range(replace.clone(), cx);
+            s.replace(expanded.text.clone(), window, cx);
+            s.dismiss_completion_overlay(cx);
+            s.set_selected_range(stops[0].clone(), cx);
+        });
+        self.snippet = (stops.len() > 1).then(|| crate::snippets::Session { stops, current: 0, length });
+    }
+
+    /// The cursor, as a byte offset (where the palette's snippet goes).
+    pub fn cursor_offset(&self, cx: &App) -> std::ops::Range<usize> {
+        self.state.read(cx).selected_range()
+    }
+
+    /// Shows the welcome screen over this untitled editor while it is empty.
+    pub fn set_welcome(&mut self, project: bool, recent: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.welcome = Some((project, recent));
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub fn is_welcome(&self, cx: &App) -> bool {
+        self.welcome.is_some() && self.is_blank(cx)
     }
 
     /// True for an untitled editor nobody typed in: opening a file replaces it.
@@ -667,6 +746,11 @@ impl Render for EditorPanel {
             }))
             .on_action(cx.listener(|this, _: &AcceptCompletion, window, cx| {
                 use crate::config::AcceptCompletion as Key;
+                // A snippet's prefix, or its next field, before anything else.
+                if this.tab_snippet(window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 let open = this.state.read(cx).completion_menu_state().open;
                 if open && cx.global::<Settings>().editor.accept_completion != Key::Enter {
                     let enter = gpui_kit::component::input::Enter { secondary: false, shift: false };
@@ -698,6 +782,9 @@ impl Render for EditorPanel {
                 div().absolute().top_0().bottom_0().left(x).w(px(1.)).bg(border)
             }))
             .children(arrows)
+            .when_some(self.welcome.as_ref().filter(|_| self.is_blank(cx)), |this, (project, recent)| {
+                this.child(crate::welcome::render(*project, recent, cx))
+            })
     }
 }
 

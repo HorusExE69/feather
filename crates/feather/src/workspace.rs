@@ -81,6 +81,7 @@ actions!(
         SearchProject,
         ToggleZen,
         SyncConfig,
+        InsertSnippet,
     ]
 );
 
@@ -93,6 +94,14 @@ enum Place {
 
 /// The file to open (if the path is one) and the project folder: the path
 /// itself, a file's folder, or the current folder.
+/// Recent projects for the welcome screen, without this one.
+fn recent_projects(this_one: &Path) -> Vec<PathBuf> {
+    match crate::session::state_dir() {
+        Some(dir) => crate::welcome::recent_projects(&dir.join("sessions"), this_one, 6),
+        None => Vec::new(),
+    }
+}
+
 pub fn project_of(path: Option<PathBuf>) -> (Option<PathBuf>, PathBuf) {
     let cwd = std::env::current_dir().unwrap_or_default();
     match path {
@@ -154,7 +163,17 @@ enum Question {
     NewPreset,
     OpenPreset,
     InstallServer,
+    /// A path to open, when the system has no file chooser.
+    OpenPath,
+    /// A snippet of the current file's language, at the cursor.
+    Snippet,
 }
+
+/// Opens a folder in its window (main's open_request): the welcome
+/// screen's folders. Absent in tests.
+pub struct ProjectOpener(pub Rc<dyn Fn(PathBuf, &mut App)>);
+
+impl Global for ProjectOpener {}
 
 pub fn init(cx: &mut App) {
     explorer::init(cx);
@@ -166,6 +185,9 @@ pub fn init(cx: &mut App) {
         // windows) and ctrl-alt-` needs both hands.
         KeyBinding::new("alt-t", TerminalToFileFolder, None),
         KeyBinding::new("ctrl-p", OpenFileFinder, None),
+        KeyBinding::new("ctrl-o", crate::welcome::OpenFileDialog, None),
+        KeyBinding::new("ctrl-k ctrl-o", crate::welcome::OpenFolderDialog, None),
+        KeyBinding::new("ctrl-n", crate::welcome::NewFile, None),
         KeyBinding::new("ctrl-,", OpenSettings, None),
         KeyBinding::new("ctrl-shift-x", OpenExtensions, None),
         KeyBinding::new("ctrl-shift-f", SearchProject, None),
@@ -256,6 +278,8 @@ pub struct Workspace {
     terminal_at: DockPlacement,
     explorer_at: DockPlacement,
     project_dir: PathBuf,
+    /// No project: started in the home folder (the app menu).
+    homeless: bool,
     /// The canonical project folder whose session this window saves.
     session_key: Option<PathBuf>,
     /// When this window was last in front.
@@ -298,16 +322,25 @@ pub struct Workspace {
 impl Workspace {
     pub fn new(path: Option<PathBuf>, bench: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (file, dir) = project_of(path);
+        // Canonical from the start: `feather python-module-09` typed in the
+        // parent folder must not list "python-module-09" and the full path as
+        // two folders (the session compares full paths).
+        let dir = dir.canonicalize().unwrap_or(dir);
+        let file = file.map(|f| f.canonicalize().unwrap_or(f));
         // A folder's session is saved (and restored by main); a single file
         // opened alone has none, so it never overwrites its folder's.
-        let session_key = (file.is_none() && !bench && !cfg!(test)).then(|| dir.canonicalize().ok()).flatten();
+        // Started from the app menu (or with no path in the home folder):
+        // no project, the welcome screen to pick one; listing the whole home
+        // would be slow and useless.
+        let homeless = file.is_none() && (dirs::home_dir().is_some_and(|h| h == dir) || dir.parent().is_none());
+        let session_key =
+            (file.is_none() && !homeless && !bench && !cfg!(test)).then(|| dir.canonicalize().ok()).flatten();
 
-        let project_name: SharedString = dir
-            .canonicalize()
-            .ok()
-            .and_then(|d| d.file_name().map(|n| n.to_string_lossy().to_string()))
-            .unwrap_or_default()
-            .into();
+        let project_name: SharedString = if homeless {
+            "Feather".into()
+        } else {
+            dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default().into()
+        };
         let editor = EditorPanel::new(file.clone(), window, cx);
         let terminal = TerminalPanel::new(dir.clone(), window, cx);
         let explorer = ExplorerPanel::new(dir.clone(), cx);
@@ -340,7 +373,14 @@ impl Workspace {
             area.set_dock(DockPlacement::Bottom, bottom, window, cx);
             area.set_dock_size(DockPlacement::Left, px(220.), window, cx);
             area.set_dock_size(DockPlacement::Bottom, px(240.), window, cx);
+            if homeless {
+                area.toggle_dock(DockPlacement::Left, window, cx);
+            }
         });
+        if file.is_none() {
+            let recent = recent_projects(&dir);
+            editor.update(cx, |e, cx| e.set_welcome(!homeless, recent, cx));
+        }
 
         let open_files = cx.subscribe_in(&explorer, window, |this, _, event: &ExplorerEvent, window, cx| {
             match event {
@@ -369,6 +409,7 @@ impl Workspace {
             strip_flash_until: None,
             notice: None,
             project_dir: dir,
+            homeless,
             project_name,
             session_key,
             last_active: Instant::now(),
@@ -403,14 +444,121 @@ impl Workspace {
             }
         });
         this._subscriptions.push(active);
+        // The last file closed: the welcome screen comes back.
+        let layout = cx.subscribe_in(&this.dock.clone(), window, |_, _, event: &gpui_kit::component::dock::DockEvent, window, cx| {
+            if matches!(event, gpui_kit::component::dock::DockEvent::LayoutChanged) {
+                cx.defer_in(window, |this, window, cx| this.welcome_if_empty(window, cx));
+            }
+        });
+        this._subscriptions.push(layout);
         this
+    }
+
+    /// No file left in the code areas: an untitled editor with the welcome
+    /// screen, focused when nothing else is.
+    fn welcome_if_empty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editors.iter().any(|e| self.is_in_dock(e, cx)) {
+            return;
+        }
+        let editor = EditorPanel::new(None, window, cx);
+        let recent = recent_projects(&self.project_root());
+        let project = !self.homeless;
+        editor.update(cx, |e, cx| e.set_welcome(project, recent, cx));
+        self.add_editor(&editor, None, window, cx);
+        if window.focused(cx).is_none() {
+            editor.focus_handle(cx).focus(window, cx);
+        }
+    }
+
+    /// ctrl-o / ctrl-k ctrl-o: the system's file chooser (the palette asks
+    /// for a path where there is none, as on a desktop without portal).
+    fn open_dialog(&mut self, folders: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: !folders,
+            directories: folders,
+            multiple: !folders,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = chosen.await;
+            this.update_in(cx, |this: &mut Self, window, cx| match result {
+                Ok(Ok(Some(paths))) => {
+                    for path in paths {
+                        this.open_path(path, window, cx);
+                    }
+                }
+                Ok(Ok(None)) => {}
+                _ => this.ask(Question::OpenPath, window, cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// A file opens here; a folder in its own window (this one closes if
+    /// it had no project and no file).
+    fn open_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let path = match path.strip_prefix("~") {
+            Ok(rest) => dirs::home_dir().map(|h| h.join(rest)).unwrap_or_else(|| path.clone()),
+            Err(_) => path,
+        };
+        let path = path.canonicalize().unwrap_or(path);
+        if path.is_file() {
+            self.open_file(path, window, cx);
+        } else if path.is_dir() {
+            let Some(opener) = cx.try_global::<ProjectOpener>().map(|o| o.0.clone()) else { return };
+            let lonely = self.homeless && self.editors.iter().all(|e| !self.is_in_dock(e, cx) || e.read(cx).is_blank(cx));
+            opener(path, cx);
+            if lonely {
+                window.remove_window();
+            }
+        } else {
+            let text = crate::i18n::tf("open_path.missing", &[&path.display().to_string()], cx);
+            self.show_notice(text, cx);
+        }
+    }
+
+    /// ctrl-n: a new untitled file in the current area.
+    fn new_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = EditorPanel::new(None, window, cx);
+        let place = self.current_group(window, cx).map(Place::Group);
+        self.add_editor(&editor, place, window, cx);
+        self.reveal(editor, DockPlacement::Center, window, cx);
     }
 
     /// feather --add: one more folder in the file list (and ctrl-p).
     pub fn add_folder(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let path = path.canonicalize().unwrap_or(path);
+        if path == self.project_root() {
+            return;
+        }
         self.explorer.update(cx, |x, cx| x.add_root(path, cx));
         cx.notify();
+    }
+
+    /// A saved extra folder or file, back in the file list (not opened).
+    fn add_path_quietly(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let path = path.canonicalize().unwrap_or(path);
+        if path == self.project_root() {
+            return;
+        }
+        self.explorer.update(cx, |x, cx| x.add_root(path, cx));
+        cx.notify();
+    }
+
+    /// feather --add PATH: a folder joins the file list; a file is opened,
+    /// and listed too when it is outside every folder of the list.
+    pub fn add_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let path = path.canonicalize().unwrap_or(path);
+        if path.is_dir() {
+            self.add_folder(path, cx);
+            return;
+        }
+        let listed = self.explorer.read(cx).roots().iter().any(|root| path.starts_with(root));
+        if !listed {
+            self.explorer.update(cx, |x, cx| x.add_root(path.clone(), cx));
+        }
+        self.open_file(path, window, cx);
     }
 
     /// This window saves no session (a second window on a folder).
@@ -468,7 +616,13 @@ impl Workspace {
     /// What is open and where, for this window's folder.
     pub fn session(&self, cx: &App) -> Option<session::Session> {
         let project = self.session_key.clone()?;
-        let folders: Vec<PathBuf> = self.explorer.read(cx).roots().iter().filter(|r| **r != project).cloned().collect();
+        let mut folders: Vec<PathBuf> = Vec::new();
+        for root in self.explorer.read(cx).roots() {
+            let root = root.canonicalize().unwrap_or_else(|_| root.clone());
+            if root != project && !folders.contains(&root) {
+                folders.push(root);
+            }
+        }
         let dock = self.dock.read(cx);
         let file_of = |id: &PanelId| {
             let editor = self.editors.iter().find(|e| PanelId::from(e.entity_id()) == *id)?;
@@ -525,8 +679,10 @@ impl Workspace {
     /// Puts back a saved session: the panels where they were, the code
     /// areas and their files (those still there), cursors, the focused file.
     pub fn restore(&mut self, saved: session::Session, window: &mut Window, cx: &mut Context<Self>) {
-        for folder in saved.folders.iter().filter(|f| f.is_dir()) {
-            self.add_folder(folder.clone(), cx);
+        // Full paths only: older sessions saved the folder as typed
+        // ("python-module-09"), which then came back as a second copy.
+        for folder in saved.folders.iter().filter(|f| f.is_absolute() && f.exists()) {
+            self.add_path_quietly(folder.clone(), cx);
         }
         // The terminal and the file list, in their regions (not the center:
         // they go back to their default region from there).
@@ -1108,6 +1264,25 @@ impl Workspace {
                 lsp::servers::SERVERS.iter().map(|s| s.name.to_string()).collect(),
                 None,
             ),
+            Question::Snippet => (
+                "Insérer un snippet (ou tape son préfixe puis Tab)",
+                self.current_editor(window, cx)
+                    .map(|e| {
+                        let language = e.read(cx).language();
+                        crate::snippets::for_language(config::loaded_dir(cx).as_deref(), language)
+                            .0
+                            .into_iter()
+                            .map(|s| format!("{} — {}", s.prefix, s.description))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                None,
+            ),
+            Question::OpenPath => (
+                crate::i18n::ts("open_path.prompt", cx),
+                recent_projects(&self.project_root()).iter().map(|p| p.display().to_string()).collect(),
+                Some(crate::i18n::ts("open_path.free", cx)),
+            ),
         };
         let return_focus = window.focused(cx);
         let palette = Palette::ask(prompt, options, free, window, cx);
@@ -1638,6 +1813,10 @@ impl Workspace {
             c("Chercher dans le projet", Box::new(SearchProject)),
             c("Mode zen (le code seul)", Box::new(ToggleZen)),
             c("Synchroniser la config maintenant", Box::new(SyncConfig)),
+            c("Insérer un snippet…", Box::new(InsertSnippet)),
+            c("Ouvrir un fichier…", Box::new(crate::welcome::OpenFileDialog)),
+            c("Ouvrir un dossier…", Box::new(crate::welcome::OpenFolderDialog)),
+            c("Nouveau fichier", Box::new(crate::welcome::NewFile)),
             c("Ouvrir settings.toml", Box::new(OpenSettingsFile)),
             c("Ouvrir les raccourcis (keymap.toml)", Box::new(OpenKeymap)),
             c("Créer un preset", Box::new(CreatePreset)),
@@ -1706,6 +1885,19 @@ impl Workspace {
                     Err(e) => self.show_notice(e, cx),
                 },
                 Some(Question::InstallServer) => lsp::install_server(answer, cx),
+                Some(Question::OpenPath) => self.open_path(PathBuf::from(answer.trim()), window, cx),
+                Some(Question::Snippet) => {
+                    let prefix = answer.split(" — ").next().unwrap_or(answer).trim().to_string();
+                    if let Some(editor) = self.active_editor.clone().filter(|e| self.is_in_dock(e, cx)) {
+                        let language = editor.read(cx).language();
+                        let (snippets, _) = crate::snippets::for_language(config::loaded_dir(cx).as_deref(), language);
+                        if let Some(snippet) = snippets.into_iter().find(|s| s.prefix == prefix) {
+                            let at = editor.read(cx).cursor_offset(cx);
+                            editor.update(cx, |e, cx| e.insert_snippet(at, &snippet.body, window, cx));
+                            editor.focus_handle(cx).focus(window, cx);
+                        }
+                    }
+                }
                 Some(Question::OpenPreset) => {
                     if let Some(dir) = config::loaded_dir(cx) {
                         self.open_file(config::preset_path(&dir, answer), window, cx)
@@ -1832,6 +2024,17 @@ impl Render for Workspace {
                     cx.global_mut::<config::ConfigErrors>().settings = Some(e);
                 }
             }))
+            .on_action(cx.listener(|this, _: &crate::welcome::OpenFileDialog, window, cx| {
+                this.open_dialog(false, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::welcome::OpenFolderDialog, window, cx| {
+                this.open_dialog(true, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::welcome::NewFile, window, cx| this.new_file(window, cx)))
+            .on_action(cx.listener(|this, action: &crate::welcome::OpenRecent, window, cx| {
+                this.open_path(action.path.clone(), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &InsertSnippet, window, cx| this.ask(Question::Snippet, window, cx)))
             .on_action(cx.listener(|_, _: &SyncConfig, _, cx| {
                 cx.default_global::<crate::sync::Requested>().0 = true;
             }))
@@ -2646,7 +2849,9 @@ mod tests {
                     panels
                         .iter()
                         .filter_map(|id| w.editors.iter().find(|e| PanelId::from(e.entity_id()) == *id))
-                        .map(|e| e.read(cx).path().and_then(|p| p.file_name()).unwrap().to_string_lossy().into_owned())
+                        .map(|e| {
+                            e.read(cx).path().and_then(|p| p.file_name()).map_or("<untitled>".into(), |n| n.to_string_lossy().into_owned())
+                        })
                         .collect()
                 })
                 .collect()
@@ -2841,7 +3046,7 @@ mod tests {
             cx.run_until_parked();
         };
         close_all(cx);
-        assert!(areas(&workspace, cx).iter().all(Vec::is_empty));
+        assert_eq!(areas(&workspace, cx), [vec!["<untitled>"]], "only the welcome screen's editor");
 
         cx.update(|window, cx| workspace.update(cx, |w, cx| w.restore(saved.clone(), window, cx)));
         cx.run_until_parked();
@@ -3594,6 +3799,110 @@ while True:
         cx.simulate_keystrokes("ctrl-shift-down");
         at(0, cx);
         assert_eq!(shown(DockPlacement::Right, cx).min(px(40.)), shown(DockPlacement::Right, cx), "closed at once");
+    }
+
+    #[gpui_kit::test]
+    fn a_folder_typed_as_a_relative_path_is_listed_once(cx: &mut TestAppContext) {
+        let dir = project("pm9");
+        let root = dir.canonicalize().unwrap();
+        // "dir/." stands for a path typed another way (python-module-09).
+        let (workspace, cx) = open_in(dir.join("."), cx);
+        let roots = |cx: &mut VisualTestContext| cx.update(|_, cx| workspace.read(cx).explorer.read(cx).roots().to_vec());
+        assert_eq!(roots(cx), [root.clone()]);
+        // A session saved by an older Feather: the folder as typed, and the
+        // project itself. Neither comes back as a second copy.
+        let saved = crate::session::Session {
+            project: root.clone(),
+            folders: vec!["pm9".into(), root.clone(), dir.join(".")],
+            ..Default::default()
+        };
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.restore(saved, window, cx)));
+        cx.run_until_parked();
+        assert_eq!(roots(cx), [root]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn add_opens_a_file_and_lists_it_when_outside_the_project(cx: &mut TestAppContext) {
+        let dir = project("add");
+        let other = project("add-other");
+        std::fs::write(other.join("notes.md"), "# notes\n").unwrap();
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        let roots = |cx: &mut VisualTestContext| cx.update(|_, cx| workspace.read(cx).explorer.read(cx).roots().len());
+        // Inside the project: opened, nothing more listed.
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.add_path(dir.join("Makefile"), window, cx)));
+        cx.run_until_parked();
+        assert_eq!(roots(cx), 1);
+        assert!(cx.update(|_, cx| workspace.read(cx).editor_of_path(&dir.canonicalize().unwrap().join("Makefile"), cx).is_some()));
+        // Outside: opened and listed.
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.add_path(other.join("notes.md"), window, cx)));
+        cx.run_until_parked();
+        assert_eq!(roots(cx), 2);
+        let notes = other.canonicalize().unwrap().join("notes.md");
+        assert!(cx.update(|_, cx| workspace.read(cx).editor_of_path(&notes, cx).is_some()));
+        // A folder: listed.
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.add_path(other.clone(), window, cx)));
+        assert_eq!(roots(cx), 3);
+        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(other).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_welcome_screen_shows_while_nothing_is_open(cx: &mut TestAppContext) {
+        let dir = project("welcome");
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        let welcomes = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let w = workspace.read(cx);
+                w.editors.iter().filter(|e| w.is_in_dock(e, cx) && e.read(cx).is_welcome(cx)).count()
+            })
+        };
+        assert_eq!(welcomes(cx), 1, "at start, over the untitled editor");
+        cx.simulate_input("x");
+        assert_eq!(welcomes(cx), 0, "typing makes it a new file");
+        cx.simulate_keystrokes("ctrl-z");
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("src/main.c"), window, cx)));
+        cx.run_until_parked();
+        // Closing every file brings it back.
+        for _ in 0..3 {
+            cx.simulate_keystrokes("ctrl-w");
+            cx.run_until_parked();
+        }
+        assert_eq!(welcomes(cx), 1, "back once nothing is open");
+        // ctrl-n: a plain new file, no welcome screen over it.
+        cx.simulate_keystrokes("ctrl-n");
+        cx.run_until_parked();
+        let blank_plain = cx.update(|_, cx| {
+            let w = workspace.read(cx);
+            w.editors.iter().filter(|e| w.is_in_dock(e, cx) && e.read(cx).is_blank(cx) && !e.read(cx).is_welcome(cx)).count()
+        });
+        assert_eq!(blank_plain, 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_prefix_and_tab_unfold_a_snippet_and_tab_walks_its_fields(cx: &mut TestAppContext) {
+        let dir = project("snippet");
+        std::fs::write(dir.join("a.c"), "").unwrap();
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("a.c"), window, cx)));
+        cx.run_until_parked();
+        let state = cx.update(|_, cx| workspace.read(cx).editor_of_path(&dir.join("a.c"), cx).unwrap().read(cx).state.clone());
+        let text = |cx: &mut VisualTestContext| cx.update(|_, cx| state.read(cx).value().to_string());
+        cx.simulate_input("if");
+        cx.simulate_keystrokes("tab");
+        assert_eq!(text(cx), "if (condition)\n{\n\t\n}");
+        // The condition is selected: typing replaces it, Tab goes inside.
+        cx.simulate_input("x > 0");
+        cx.simulate_keystrokes("tab");
+        cx.simulate_input("y++;");
+        assert_eq!(text(cx), "if (x > 0)\n{\n\ty++;\n}");
+        // No snippet of that name: Tab indents as usual.
+        cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(0..0, cx)));
+        cx.simulate_input("zzz");
+        cx.simulate_keystrokes("tab");
+        assert!(text(cx).starts_with("zzz\t"), "{:?}", text(cx));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[gpui_kit::test]
