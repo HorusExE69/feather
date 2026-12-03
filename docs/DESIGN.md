@@ -136,6 +136,14 @@ Faites ensuite (même jour) : une proposition d'autocomplétion qui ne dit pas c
 
 Pour plus tard (demandes du 2 décembre 2026, suite) : une visionneuse PDF et une visionneuse Markdown dans un onglet ; les snippets (modèles de code à déplier). Et : l'interface en plusieurs langues (français, anglais…) ; Verdant livré comme une extension, avec un onglet « Extensions » à côté des réglages (étape 4). À ne pas oublier : l'extension de typage Python (étape 4). Le terminal WSL sous Windows est déjà fait (étape 2).
 
+## Demandes du 3 décembre 2026
+
+Faites : accueil (onglet « Accueil », sélecteur du système avec `ctrl-o` / `ctrl-k ctrl-o`, projets récents) ; visionneuse PDF (hayro, en Rust pur ; texte sélectionnable, les espaces retrouvés grâce à la largeur des glyphes) et aperçu Markdown ; snippets (préfixe + Tab, dans l'autocomplétion grâce à un crochet après l'insertion d'une proposition, gpui-base patché ; création depuis la sélection) ; créateur de thème ; interface en français et en anglais (le texte français est la clé, un test vérifie que chaque `t("…")` a son anglais) ; état git dans l'explorateur et onglet Git ; espaces et tabulations visibles (gpui-base patché pour la sélection) ; `%d` et `\n` colorés en C, préfixe `f` en Python ; `ctrl-k` + flèche vers le panneau voisin (chaque panneau note sa place en se dessinant).
+
+Corrigés : `--add` avec un fichier ; le dossier en double dans la session (chemins relatifs) ; les flashs à l'enregistrement (le header 42 remplaçait tout le texte : seule la partie changée est remplacée, et pas tant que la bulle d'autocomplétion est ouverte) ; un plantage sur un emoji en début de chaîne Python ; la barre d'onglets compacte (hauteur, double trait, centrage) ; un serveur tout juste écrit « occupé » au lancement (relancé).
+
+Reste : l'opacité réelle (0.6 donne à peu près 0.73 ; à mesurer devant un fond connu) ; l'animation à l'ouverture d'un split ; une image de fond pour les thèmes ; l'instance unique sous Windows ; renommer un symbole et formater (LSP) ; d'autres langages (Lua, shellcheck, HTML/CSS : leurs serveurs se téléchargent, à faire avec l'accord de l'utilisateur).
+
 ## Idées ajoutées le 1er décembre 2026
 
 **Faites tout de suite :**

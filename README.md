@@ -47,6 +47,11 @@ feather mon-projet/    # un dossier, un fichier, ou rien pour le dossier courant
 | `ctrl-shift-v` | coller dans le terminal |
 | `ctrl-shift-f` | chercher dans tout le projet : les lignes trouvées, fichier par fichier ; un clic ouvre le fichier sur l'occurrence sélectionnée. La casse compte seulement si la recherche a une majuscule ; le mot sélectionné est repris |
 | `ctrl-k z` | mode zen : le code seul (ni liste de fichiers, ni terminal, ni barre d'état) ; rappuyer remet tout |
+| `ctrl-k` + `←` `→` `↑` `↓` | aller au panneau visible de ce côté (zone de code voisine, fichiers, Git, terminal) |
+| `ctrl-o` / `ctrl-k ctrl-o` | ouvrir un fichier / un dossier avec le sélecteur du système |
+| `ctrl-n` | nouveau fichier |
+| `ctrl-shift-g` | l'onglet Git, à côté des fichiers |
+| `ctrl-shift-v` (dans un `.md`) | l'aperçu du Markdown, à côté (aussi le bouton Aperçu en haut à droite) |
 | `tab` | dans le terminal, la complétion du shell ; dans la palette (`ctrl-p`, `ctrl-shift-p`), résultat suivant (`shift-tab` : précédent) |
 | `ctrl-tab` / `ctrl-shift-tab` | fichier ouvert suivant / précédent dans la zone de code actuelle (aussi `ctrl-pagedown` / `ctrl-pageup`) |
 | `ctrl-w` | fermer l'onglet du fichier (enregistré avant fermeture ; dans le terminal, `ctrl-w` reste au shell) |
@@ -80,6 +85,24 @@ Dans l'explorateur : un clic sur un dossier le déplie, un clic sur un fichier l
 **Split.** Chaque zone de code a ses onglets ; un fichier ouvert (`ctrl-p`, l'explorateur) va dans la zone où tu travailles. Fermer le dernier fichier d'une zone la ferme. Le trait entre deux zones se tire à la souris, et un onglet se glisse vers une autre zone ou vers le bord d'une zone pour en créer une. Un même fichier n'est affiché que dans une zone à la fois.
 
 Clique dans le terminal ou la liste de fichiers pour lui donner le focus, puis utilise `ctrl-shift` et une flèche. Dans l'éditeur, `ctrl-shift-flèche` garde son rôle habituel : sélectionner mot par mot. Le glisser à la souris marche quand deux panneaux partagent la même zone : gpui-kit refuse de vider une zone en glissant son dernier panneau.
+
+## Nouveautés de décembre 2026
+
+**Accueil.** Sans fichier (lancé sans argument, ou après avoir tout fermé), l'onglet Accueil propose d'ouvrir un fichier, un dossier ou un projet récent ; taper directement commence un nouveau fichier.
+
+**PDF et Markdown.** Un `.pdf` s'ouvre dans une visionneuse : zoom `−` `+`, texte sélectionnable à la souris, `ctrl-a` puis `ctrl-c` (ou le bouton Copier) pour le copier. Dans un fichier Markdown, le bouton Aperçu ou `ctrl-shift-v` ouvre le rendu à côté, qui suit la frappe ; les images sont cherchées à côté du fichier.
+
+**Git.** Dans la liste des fichiers, comme VSCode : `M` (modifié, pas commité, jaune), `U` (nouveau, pas ajouté, vert), `A` (ajouté, pas commité, vert), `↑` (commité, pas poussé, bleu), et un point sur les dossiers qui en contiennent. L'onglet Git (`ctrl-shift-g`) montre la branche et son avance ou son retard, les fichiers indexés et modifiés (`+` / `−` pour les ajouter ou les retirer, un clic ouvre le fichier), un message et Commit (ce qui est indexé, ou tout s'il n'y a rien d'indexé), Pull et Push. Git n'attend jamais de mot de passe : un push qui en demande un le dit dans la barre d'état.
+
+**Snippets.** Un préfixe puis `Tab` déplie un modèle (`main`, `if`, `while`, `guard`, `make42`…), et `Tab` passe d'un champ au suivant. Ils sont aussi dans le menu d'autocomplétion (« snippet · … »). Les tiens vont dans `snippets/<langage>.toml` du dossier de config ; palette → « Créer un snippet (depuis la sélection)… » en ajoute un dont la sélection est le contenu.
+
+**Espaces visibles.** `[editor] whitespace` (Réglages → Éditeur) : `selection` (défaut : un point par espace et `⇥` par tabulation, dans la sélection), `always` ou `never`.
+
+**Couleurs.** Le `f` de `f"…"` en Python, les `%d`, `%s`, `\n`… des chaînes C ont leur propre couleur.
+
+**Langue.** Réglages → Apparence → Langue : français, anglais, ou celle du système (`[ui] language`).
+
+**Créateur de thème.** Palette → « Créer un thème » : une couleur par élément avec sa palette, le mode sombre ou clair, la fluidité, l'opacité ; enregistré dans `themes/`.
 
 ## Autocomplétion et erreurs (LSP)
 
