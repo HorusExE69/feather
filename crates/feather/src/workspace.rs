@@ -82,6 +82,7 @@ actions!(
         ToggleZen,
         SyncConfig,
         InsertSnippet,
+        OpenThemeCreator,
     ]
 );
 
@@ -302,6 +303,7 @@ pub struct Workspace {
     settings_page: Option<Entity<SettingsPanel>>,
     /// The Extensions tab, likewise.
     extensions_page: Option<Entity<crate::extensions_page::ExtensionsPanel>>,
+    theme_creator: Option<Entity<crate::theme_creator::ThemeCreator>>,
     /// The project search tab, likewise.
     search_page: Option<Entity<crate::search_panel::SearchPanel>>,
     /// Zen mode: the regions that were open before it, to open them again.
@@ -406,6 +408,7 @@ impl Workspace {
             palette_question: None,
             settings_page: None,
             extensions_page: None,
+            theme_creator: None,
             search_page: None,
             zen: None,
             tab_mode,
@@ -1025,6 +1028,27 @@ impl Workspace {
                     d.add_panel_view(panel_handle(page.clone()), DockPlacement::Center, None, window, cx)
                 });
                 self.extensions_page = Some(page.clone());
+                page
+            }
+        };
+        self.reveal(page, DockPlacement::Center, window, cx);
+    }
+
+    /// The theme creator, in a tab (one at a time).
+    fn open_theme_creator(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_bubbles(cx);
+        let open = self
+            .theme_creator
+            .clone()
+            .filter(|p| self.dock.read(cx).panel(PanelId::from(p.entity_id())).is_some());
+        let page = match open {
+            Some(page) => page,
+            None => {
+                let page = crate::theme_creator::ThemeCreator::new(window, cx);
+                self.dock.update(cx, |d, cx| {
+                    d.add_panel_view(panel_handle(page.clone()), DockPlacement::Center, None, window, cx)
+                });
+                self.theme_creator = Some(page.clone());
                 page
             }
         };
@@ -1818,6 +1842,7 @@ impl Workspace {
             c("Mode zen (le code seul)", Box::new(ToggleZen)),
             c("Synchroniser la config maintenant", Box::new(SyncConfig)),
             c("Insérer un snippet…", Box::new(InsertSnippet)),
+            c("Créer un thème (créateur de thème)", Box::new(OpenThemeCreator)),
             c("Ouvrir un fichier…", Box::new(crate::welcome::OpenFileDialog)),
             c("Ouvrir un dossier…", Box::new(crate::welcome::OpenFolderDialog)),
             c("Nouveau fichier", Box::new(crate::welcome::NewFile)),
@@ -2065,6 +2090,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ResetZoom, _, cx| this.zoom(None, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings_page(window, cx)))
             .on_action(cx.listener(|this, _: &OpenExtensions, window, cx| this.open_extensions_page(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenThemeCreator, window, cx| this.open_theme_creator(window, cx)))
             .on_action(cx.listener(|this, _: &SearchProject, window, cx| this.open_search_page(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleZen, window, cx| this.toggle_zen(window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettingsFile, window, cx| {
@@ -3907,6 +3933,21 @@ while True:
         cx.simulate_keystrokes("tab");
         assert!(text(cx).starts_with("zzz\t"), "{:?}", text(cx));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_theme_creator_saves_and_applies_a_theme(cx: &mut TestAppContext) {
+        let (workspace, cx) = open(cx);
+        cx.dispatch_action(super::OpenThemeCreator);
+        cx.run_until_parked();
+        let creator = cx.update(|_, cx| workspace.read(cx).theme_creator.clone()).expect("opened");
+        let text = cx.update(|_, cx| creator.read(cx).to_toml(cx));
+        assert!(text.contains("name = \"Sombre (perso)\""), "{text}");
+        assert!(text.contains("\"keyword\" = { color = \"#"), "{text}");
+        assert!(text.contains("\"base.red.light\" = "), "{text}");
+        // The file it writes is a theme Feather reads back.
+        let parsed: gpui_kit::component::ThemeConfig = toml::from_str(&text).expect("a valid theme file");
+        assert_eq!(parsed.name.as_ref(), "Sombre (perso)");
     }
 
     #[gpui_kit::test]

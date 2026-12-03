@@ -29,6 +29,7 @@ mod search_panel;
 mod i18n;
 mod session;
 mod sync;
+mod theme_creator;
 mod welcome;
 mod settings_page;
 mod skin;
