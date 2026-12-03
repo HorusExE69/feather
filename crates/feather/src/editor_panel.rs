@@ -150,6 +150,104 @@ fn string_prefix_len(text: &gpui_kit::component::input::Rope, range: &std::ops::
     if (1..=2).contains(&letters) && quote { letters } else { 0 }
 }
 
+/// C's printf placeholders (`%d`, `%-5s`, `%lu`, `%%`…) and escapes (`\n`)
+/// inside strings: tree-sitter leaves them in the string's color. They take
+/// the color of escapes (or of constants, keywords, numbers: the first one
+/// the theme sets clearly apart from strings), like VSCode.
+fn c_string_placeholders(
+    text: &gpui_kit::component::input::Rope,
+    runs: Vec<(std::ops::Range<usize>, HighlightStyle)>,
+    styles: &dyn gpui_kit::component::input::HighlightStyleResolver,
+) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
+    let Some(string) = styles.style("string") else { return runs };
+    let Some(mark) = ["string.escape", "constant", "keyword", "number"]
+        .iter()
+        .filter_map(|name| styles.style(name))
+        .find(|s| s.color.zip(string.color).is_some_and(|(c, s)| clearly_different(c, s)))
+    else {
+        return runs;
+    };
+    let mut out = Vec::with_capacity(runs.len());
+    for (range, style) in runs {
+        if style.color.is_none() || style.color != string.color || range.end > text.len() {
+            out.push((range, style));
+            continue;
+        }
+        let piece = text.slice(range.clone()).to_string();
+        let mut at = range.start;
+        for found in placeholders(&piece) {
+            let found = range.start + found.start..range.start + found.end;
+            if found.start > at {
+                out.push((at..found.start, style));
+            }
+            out.push((found.clone(), HighlightStyle { color: mark.color, ..style }));
+            at = found.end;
+        }
+        if at < range.end {
+            out.push((at..range.end, style));
+        }
+    }
+    out
+}
+
+/// Two colors told apart at a glance: another hue, or much lighter or
+/// darker (a theme's escapes can be its strings' color, barely shifted).
+fn clearly_different(a: Hsla, b: Hsla) -> bool {
+    let hue = (a.h - b.h).abs();
+    let hue = hue.min(1. - hue);
+    (hue > 0.08 && a.s.min(b.s) > 0.15) || (a.l - b.l).abs() > 0.2
+}
+
+/// The byte ranges of printf placeholders and backslash escapes in `text`.
+fn placeholders(text: &str) -> Vec<std::ops::Range<usize>> {
+    let bytes = text.as_bytes();
+    let mut found = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let start = i;
+        match bytes[i] {
+            b'\\' if i + 1 < bytes.len() => {
+                // \n, \t, \\, \", \0, \x41, \033…
+                let mut end = i + 2;
+                match bytes[i + 1] {
+                    b'x' => end += bytes[end..].iter().take_while(|b| b.is_ascii_hexdigit()).count(),
+                    b'0'..=b'7' => end += bytes[end..].iter().take(2).take_while(|b| (b'0'..=b'7').contains(b)).count(),
+                    _ => {}
+                }
+                let end = end.min(bytes.len());
+                if text.is_char_boundary(end) {
+                    found.push(start..end);
+                    i = end;
+                    continue;
+                }
+            }
+            b'%' => {
+                let mut j = i + 1;
+                let skip = |j: &mut usize, ok: &dyn Fn(u8) -> bool| {
+                    while *j < bytes.len() && ok(bytes[*j]) {
+                        *j += 1;
+                    }
+                };
+                skip(&mut j, &|b| matches!(b, b'-' | b'+' | b' ' | b'#' | b'0'));
+                skip(&mut j, &|b| b.is_ascii_digit() || b == b'*');
+                if j < bytes.len() && bytes[j] == b'.' {
+                    j += 1;
+                    skip(&mut j, &|b| b.is_ascii_digit() || b == b'*');
+                }
+                skip(&mut j, &|b| matches!(b, b'h' | b'l' | b'L' | b'j' | b'z' | b't' | b'q'));
+                if j < bytes.len() && b"diouxXeEfFgGaAcspn%".contains(&bytes[j]) {
+                    found.push(start..j + 1);
+                    i = j + 1;
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    found
+}
+
 /// Tree-sitter language for a file.
 fn language_for(path: &Path) -> &'static str {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -191,6 +289,8 @@ impl EditorPanel {
             });
             if language == "python" {
                 state.update(cx, |s, cx| s.set_style_filter(Some(Rc::new(python_string_prefixes)), cx));
+            } else if matches!(language, "c" | "cpp") {
+                state.update(cx, |s, cx| s.set_style_filter(Some(Rc::new(c_string_placeholders)), cx));
             }
             if path.is_some() {
                 perf::file_opened(started.elapsed(), lines);
@@ -824,6 +924,15 @@ mod tests {
     use std::path::Path;
 
     use super::language_for;
+
+    #[test]
+    fn c_placeholders_and_escapes_are_found() {
+        let found = |text: &str| super::placeholders(text).into_iter().map(|r| text[r].to_string()).collect::<Vec<_>>();
+        assert_eq!(found(r#""%d %-5s %lu %.2f %% %*d\n""#), ["%d", "%-5s", "%lu", "%.2f", "%%", "%*d", "\\n"]);
+        assert_eq!(found(r#""\x1b[0m \033 \t""#), ["\\x1b", "\\033", "\\t"]);
+        assert!(found(r#""100%.""#).is_empty(), "a lone percent sign is text");
+        assert!(found(r#""é%""#).is_empty());
+    }
 
     #[test]
     fn python_string_prefixes_are_found() {

@@ -279,6 +279,8 @@ pub struct Workspace {
     active_editor: Option<Entity<EditorPanel>>,
     terminal: Entity<TerminalPanel>,
     explorer: Entity<ExplorerPanel>,
+    /// The explorer's git marks are being read.
+    reading_git: bool,
     /// Where the movable panels currently live.
     terminal_at: DockPlacement,
     explorer_at: DockPlacement,
@@ -410,6 +412,7 @@ impl Workspace {
             active_editor: None,
             terminal,
             explorer,
+            reading_git: false,
             terminal_at: DockPlacement::Bottom,
             explorer_at: DockPlacement::Left,
             git_branch: git_branch(&dir),
@@ -440,6 +443,7 @@ impl Workspace {
         this.track_editor(editor.clone(), window, cx);
         editor.focus_handle(cx).focus(window, cx);
         this.watch_git_branch(cx);
+        this.refresh_explorer_git(cx);
         this.watch_config(window, cx);
         // Whatever changes the settings (the file, the zoom, the settings
         // page), it is applied here.
@@ -832,6 +836,9 @@ impl Workspace {
             loop {
                 cx.background_executor().timer(std::time::Duration::from_secs(3)).await;
                 let alive = this.update(cx, |this: &mut Self, cx| {
+                    // A commit, a push, a new file from the terminal: the
+                    // explorer's marks.
+                    this.refresh_explorer_git(cx);
                     let branch = git_branch(&this.project_dir);
                     if branch != this.git_branch {
                         this.git_branch = branch;
@@ -1217,6 +1224,7 @@ impl Workspace {
                 editor_panel::EditorEvent::Saved => {
                     this.fire_extension_event("save", editor.clone(), window, cx);
                     this.refresh_git_marks(editor, cx);
+                    this.refresh_explorer_git(cx);
                 }
             }
         });
@@ -1746,6 +1754,40 @@ impl Workspace {
 
     /// Recomputes an editor's gutter marks (git diff, off the interface's
     /// thread).
+    /// The explorer's git marks, for every repository it shows, read off the
+    /// interface's thread (one reading at a time).
+    fn refresh_explorer_git(&mut self, cx: &mut Context<Self>) {
+        if self.reading_git {
+            return;
+        }
+        self.reading_git = true;
+        let roots = self.explorer.read(cx).roots().to_vec();
+        let explorer = self.explorer.downgrade();
+        let reading = cx.background_spawn(async move {
+            let mut states = std::collections::HashMap::new();
+            let mut tops: Vec<PathBuf> = Vec::new();
+            for root in roots {
+                let dir = if root.is_dir() { root } else { root.parent().map(Path::to_path_buf).unwrap_or(root) };
+                // Folders of one repository: read it once.
+                if tops.iter().any(|t| dir.starts_with(t)) {
+                    continue;
+                }
+                let found = crate::git_marks::repo_states(&dir);
+                if let Some(top) = found.keys().filter(|p| dir.starts_with(p)).min_by_key(|p| p.as_os_str().len()) {
+                    tops.push(top.clone());
+                }
+                states.extend(found);
+            }
+            states
+        });
+        cx.spawn(async move |this, cx| {
+            let states = reading.await;
+            explorer.update(cx, |x, cx| x.set_git_states(states, cx)).ok();
+            this.update(cx, |this: &mut Self, _| this.reading_git = false).ok();
+        })
+        .detach();
+    }
+
     fn refresh_git_marks(&mut self, editor: &Entity<EditorPanel>, cx: &mut Context<Self>) {
         let Some(path) = editor.read(cx).path().map(Path::to_path_buf) else { return };
         let editor = editor.downgrade();
@@ -4076,6 +4118,28 @@ while True:
         // Opening it again shows the same tab.
         cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("subject.pdf"), window, cx)));
         assert_eq!(cx.update(|_, cx| workspace.read(cx).pdf_views.len()), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_explorer_marks_new_and_changed_files(cx: &mut TestAppContext) {
+        let dir = project("git-states").canonicalize().unwrap();
+        let git = |args: &[&str]| {
+            std::process::Command::new("git").arg("-C").arg(&dir).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).output().unwrap()
+        };
+        git(&["init", "-q"]);
+        std::fs::write(dir.join("old.c"), "a\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "one"]);
+        std::fs::write(dir.join("old.c"), "b\n").unwrap();
+        std::fs::write(dir.join("new.c"), "c\n").unwrap();
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        let state = |cx: &mut VisualTestContext, name: &str| {
+            cx.update(|_, cx| workspace.read(cx).explorer.read(cx).git_state(&dir.join(name)))
+        };
+        wait_until(cx, |cx| state(cx, "new.c").is_some());
+        assert_eq!(state(cx, "new.c"), Some(crate::git_marks::FileState::Untracked));
+        assert_eq!(state(cx, "old.c"), Some(crate::git_marks::FileState::Modified));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

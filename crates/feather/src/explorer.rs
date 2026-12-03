@@ -11,6 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::git_marks::FileState;
 use gpui_kit::{
     component::{
         ActiveTheme as _, Icon, IconName,
@@ -57,6 +58,8 @@ pub struct ExplorerPanel {
     selected: usize,
     active_file: Option<PathBuf>,
     scroll: UniformListScrollHandle,
+    /// Git: the files (and their folders) changed, new or not pushed.
+    git: HashMap<PathBuf, FileState>,
 }
 
 const ROW_HEIGHT: f32 = 24.;
@@ -217,6 +220,7 @@ impl ExplorerPanel {
                 selected: 0,
                 active_file: None,
                 scroll: UniformListScrollHandle::new(),
+                git: HashMap::new(),
             };
             this.rebuild();
             this
@@ -331,6 +335,19 @@ impl ExplorerPanel {
         cx.notify();
     }
 
+    /// The repository's states (see [`crate::git_marks::repo_states`]).
+    pub fn set_git_states(&mut self, states: HashMap<PathBuf, FileState>, cx: &mut Context<Self>) {
+        if states != self.git {
+            self.git = states;
+            cx.notify();
+        }
+    }
+
+    #[cfg(test)]
+    pub fn git_state(&self, path: &Path) -> Option<FileState> {
+        self.git.get(path).copied()
+    }
+
     fn select(&mut self, ix: usize, cx: &mut Context<Self>) {
         if ix < self.rows.len() {
             self.selected = ix;
@@ -390,6 +407,15 @@ impl ExplorerPanel {
         let expanded = row.is_dir && self.expanded.contains(&row.path);
         let (muted, hover, active_bg, drop_line) =
             (theme.muted_foreground, theme.list_hover, theme.list_active, theme.primary);
+        // Git, like VSCode: the name in the state's color, its letter at the
+        // right end (a dot for a folder). M: changed, not committed; U: new,
+        // not added; A: new, added, not committed; ↑: committed, not pushed.
+        let git = self.git.get(&row.path).map(|state| match state {
+            FileState::Modified => ("M", theme.warning),
+            FileState::Untracked => ("U", theme.success),
+            FileState::Added => ("A", theme.success),
+            FileState::Unpushed => ("↑", theme.info),
+        });
         let target = row.path.clone();
         let (glyph, color) = file_icon(&row.name, row.is_dir, expanded);
         let color = color.map(|c| Hsla::from(rgb(c))).unwrap_or(muted);
@@ -424,7 +450,19 @@ impl ExplorerPanel {
             .when(is_selected && focused, move |d| d.bg(active_bg))
             .child(chevron)
             .child(icon)
-            .child(row.name.clone())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .when_some(git, |d, (_, color)| d.text_color(color))
+                    .child(row.name.clone()),
+            )
+            .when_some(git, |d, (letter, color)| {
+                let mark = if row.is_dir { "•" } else { letter };
+                d.child(div().flex_none().pl_1().text_xs().text_color(color.opacity(0.9)).child(mark))
+            })
             // Drag a row onto another of its folder: it goes just before.
             .on_drag(DraggedEntry { path: row.path.clone(), name: row.name.clone() }, |drag, _, _, cx| {
                 cx.new(|_| drag.clone())

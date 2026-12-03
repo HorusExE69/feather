@@ -25,7 +25,7 @@ use gpui_kit::{
 use crate::config::TabMode;
 
 /// gpui-kit's tab bar height, kept so that switching modes moves nothing.
-const BAR_HEIGHT: Pixels = px(30.);
+const BAR_HEIGHT: Pixels = px(32.);
 /// A hidden tab's width in compact mode: easy to aim at, small enough for
 /// dozens of files.
 const SLIVER_WIDTH: Pixels = px(10.);
