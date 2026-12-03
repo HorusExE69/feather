@@ -376,11 +376,20 @@ impl Server {
         };
         let mut process = std::process::Command::new(command);
         process.args(spec.args).current_dir(root).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(log_file(spec));
-        let mut child = match process.spawn() {
-            Ok(child) => child,
-            Err(e) => {
-                this.status = Status::Failed(format!("{} : {e}", spec.name));
-                return this;
+        // A server just written (a fresh install) can be "busy" for an
+        // instant, while another thread of Feather starts a program: retry.
+        let mut tries = 0;
+        let mut child = loop {
+            match process.spawn() {
+                Ok(child) => break child,
+                Err(e) if e.raw_os_error() == Some(26) && tries < 40 => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                Err(e) => {
+                    this.status = Status::Failed(format!("{} : {e}", spec.name));
+                    return this;
+                }
             }
         };
         let (Some(stdout), Some(stdin)) = (child.stdout.take(), child.stdin.take()) else {

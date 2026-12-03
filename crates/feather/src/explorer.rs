@@ -15,7 +15,7 @@ use std::{
 use crate::git_marks::FileState;
 use gpui_kit::{
     component::{
-        ActiveTheme as _, Icon, IconName,
+        ActiveTheme as _, ElementExt as _, Icon, IconName,
         dock::{BasePanel, Panel, PanelEvent},
     },
     prelude::FluentBuilder as _,
@@ -529,6 +529,10 @@ impl Render for ExplorerPanel {
         div()
             .id("explorer")
             .track_focus(&self.focus_handle)
+            .on_prepaint({
+                let (id, focus) = (cx.entity_id(), self.focus_handle.clone());
+                move |bounds, _, cx| crate::geometry::record(id, focus.clone(), bounds, cx)
+            })
             .key_context("Explorer")
             .size_full()
             .py_1()

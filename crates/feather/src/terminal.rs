@@ -615,6 +615,7 @@ impl Render for TerminalPanel {
         let lines = self.build_lines(&colors, focused);
         let line_height = self.cell.height;
         let this = cx.entity().downgrade();
+        let focus = self.focus_handle.clone();
 
         div()
             .id("terminal")
@@ -635,6 +636,7 @@ impl Render for TerminalPanel {
             )
             .on_scroll(cx.listener(Self::on_scroll))
             .on_prepaint(move |bounds, _, cx| {
+                crate::geometry::record(this.entity_id(), focus.clone(), bounds, cx);
                 let area = bounds.size;
                 cx.defer(move |cx| {
                     this.update(cx, |t, cx| t.resize_to(area, cx)).ok();

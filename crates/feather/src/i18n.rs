@@ -378,6 +378,11 @@ const EN: &[(&str, &str)] = &[
     ("Modifications ({})", "Changes ({})"),
     ("Rien de modifié depuis le dernier commit.", "Nothing changed since the last commit."),
     ("Git : afficher l'onglet", "Git: show the tab"),
+    // Panneaux voisins.
+    ("Aller au panneau de gauche", "Go to the panel on the left"),
+    ("Aller au panneau de droite", "Go to the panel on the right"),
+    ("Aller au panneau du dessus", "Go to the panel above"),
+    ("Aller au panneau du dessous", "Go to the panel below"),
 ];
 
 #[cfg(test)]

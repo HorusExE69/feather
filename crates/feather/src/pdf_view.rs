@@ -314,6 +314,10 @@ impl Render for PdfView {
             .flex_col()
             .key_context("PdfView")
             .track_focus(&self.focus_handle)
+            .on_prepaint({
+                let (id, focus) = (cx.entity_id(), self.focus_handle.clone());
+                move |bounds, _, cx| crate::geometry::record(id, focus.clone(), bounds, cx)
+            })
             .on_action(cx.listener(|this, _: &CopySelection, _, cx| this.copy(cx)))
             .on_action(cx.listener(|this, _: &SelectAllText, _, cx| this.select_all(cx)))
             .child(toolbar)

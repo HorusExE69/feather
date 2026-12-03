@@ -87,6 +87,10 @@ actions!(
         OpenThemeCreator,
         /// ctrl-shift-g: the Git tab, beside the file list.
         ShowGit,
+        FocusLeft,
+        FocusRight,
+        FocusUp,
+        FocusDown,
         /// ctrl-shift-v in a Markdown file: its preview beside it.
         MarkdownPreview,
     ]
@@ -232,6 +236,15 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-|", OpenBelow, None),
         KeyBinding::new("ctrl-shift-e", FocusExplorer, None),
         KeyBinding::new("ctrl-shift-g", ShowGit, None),
+        // ctrl-k + an arrow: the panel next to this one (like Vim's ctrl-w).
+        KeyBinding::new("ctrl-k left", FocusLeft, None),
+        KeyBinding::new("ctrl-k right", FocusRight, None),
+        KeyBinding::new("ctrl-k up", FocusUp, None),
+        KeyBinding::new("ctrl-k down", FocusDown, None),
+        KeyBinding::new("ctrl-k ctrl-left", FocusLeft, None),
+        KeyBinding::new("ctrl-k ctrl-right", FocusRight, None),
+        KeyBinding::new("ctrl-k ctrl-up", FocusUp, None),
+        KeyBinding::new("ctrl-k ctrl-down", FocusDown, None),
         KeyBinding::new("ctrl-q", Quit, None),
         // Only in the editor: in the terminal, ctrl-w deletes the last word.
         KeyBinding::new("ctrl-w", CloseTab, Some("EditorPanel")),
@@ -1950,6 +1963,10 @@ impl Workspace {
             c(t("Aller à la zone de code 2"), Box::new(FocusGroup2)),
             c(t("Aller à la zone de code 3"), Box::new(FocusGroup3)),
             c(t("Aller à la zone de code 4"), Box::new(FocusGroup4)),
+            c(t("Aller au panneau de gauche"), Box::new(FocusLeft)),
+            c(t("Aller au panneau de droite"), Box::new(FocusRight)),
+            c(t("Aller au panneau du dessus"), Box::new(FocusUp)),
+            c(t("Aller au panneau du dessous"), Box::new(FocusDown)),
         ]);
         commands
     }
@@ -2175,6 +2192,7 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::geometry::new_frame(cx);
         if perf::first_paint_done() {
             self.bench_step(window, cx);
         } else if !matches!(self.bench, Bench::Off) {
@@ -2256,6 +2274,10 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings_page(window, cx)))
             .on_action(cx.listener(|this, _: &OpenExtensions, window, cx| this.open_extensions_page(window, cx)))
             .on_action(cx.listener(|this, _: &OpenThemeCreator, window, cx| this.open_theme_creator(window, cx)))
+            .on_action(cx.listener(|_, _: &FocusLeft, window, cx| focus_toward(crate::geometry::Direction::Left, window, cx)))
+            .on_action(cx.listener(|_, _: &FocusRight, window, cx| focus_toward(crate::geometry::Direction::Right, window, cx)))
+            .on_action(cx.listener(|_, _: &FocusUp, window, cx| focus_toward(crate::geometry::Direction::Up, window, cx)))
+            .on_action(cx.listener(|_, _: &FocusDown, window, cx| focus_toward(crate::geometry::Direction::Down, window, cx)))
             .on_action(cx.listener(|this, _: &ShowGit, window, cx| {
                 let panel = this.git_panel.clone();
                 this.reveal(panel, DockPlacement::Left, window, cx);
@@ -2316,6 +2338,13 @@ impl Render for Workspace {
 /// The current git branch of the project (or the short commit when
 /// detached), found by walking up to the .git folder.
 /// When the repository's index last changed (commits, adds, checkouts).
+/// ctrl-k + an arrow: the focus to the panel on that side.
+fn focus_toward(direction: crate::geometry::Direction, window: &mut Window, cx: &mut App) {
+    if let Some(focus) = crate::geometry::neighbor(direction, window, cx) {
+        focus.focus(window, cx);
+    }
+}
+
 fn git_index_time(dir: &Path) -> Option<std::time::SystemTime> {
     let mut current = Some(dir);
     while let Some(d) = current {
@@ -4281,6 +4310,32 @@ while True:
         }));
         wait_until(cx, |cx| status(cx).is_some_and(|s| s.staged.is_empty() && s.changes.is_empty()));
         assert_eq!(git(&["log", "-1", "--format=%s"]).trim(), "deux");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn ctrl_k_and_an_arrow_go_to_the_panel_on_that_side(cx: &mut TestAppContext) {
+        let dir = project("neighbors");
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("src/main.c"), window, cx)));
+        let draw = |cx: &mut VisualTestContext| {
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+        };
+        draw(cx);
+        assert_eq!(focused(&workspace, cx), "editor");
+        cx.simulate_keystrokes("ctrl-k left");
+        draw(cx);
+        assert_eq!(focused(&workspace, cx), "explorer");
+        cx.simulate_keystrokes("ctrl-k right");
+        draw(cx);
+        assert_eq!(focused(&workspace, cx), "editor");
+        cx.simulate_keystrokes("ctrl-k down");
+        draw(cx);
+        assert_eq!(focused(&workspace, cx), "terminal");
+        cx.simulate_keystrokes("ctrl-k up");
+        draw(cx);
+        assert_eq!(focused(&workspace, cx), "editor");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

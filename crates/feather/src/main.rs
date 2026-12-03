@@ -18,6 +18,7 @@ mod explorer;
 mod extensions;
 mod extensions_page;
 mod fuzzy;
+mod geometry;
 mod git_marks;
 mod git_panel;
 mod instance;

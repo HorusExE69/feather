@@ -952,7 +952,13 @@ impl Render for EditorPanel {
                     cx.stop_propagation();
                 }
             }))
-            .on_prepaint(move |bounds, _, _| left_edge.set(Some(bounds.origin.x)))
+            .on_prepaint({
+                let (id, focus) = (cx.entity_id(), self.state.focus_handle(cx));
+                move |bounds, _, cx| {
+                    left_edge.set(Some(bounds.origin.x));
+                    crate::geometry::record(id, focus.clone(), bounds, cx);
+                }
+            })
             .on_action(cx.listener(|this, _: &Save, _, cx| this.save(cx)))
             .on_action(cx.listener(|this, _: &ToggleComment, window, cx| {
                 if let Some(prefix) = this.comment_prefix() {

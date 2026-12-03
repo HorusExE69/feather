@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use gpui_kit::{
     component::{
-        ActiveTheme as _,
+        ActiveTheme as _, ElementExt as _,
         dock::{BasePanel, Panel, PanelEvent},
         input::InputEvent,
         text::TextView,
@@ -97,6 +97,10 @@ impl Render for MarkdownView {
             .size_full()
             .overflow_y_scroll()
             .track_focus(&self.focus_handle)
+            .on_prepaint({
+                let (id, focus) = (cx.entity_id(), self.focus_handle.clone());
+                move |bounds, _, cx| crate::geometry::record(id, focus.clone(), bounds, cx)
+            })
             .bg(cx.theme().background)
             .child(div().max_w(px(820.)).mx_auto().px_8().py_6().child(view))
     }

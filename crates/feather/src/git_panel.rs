@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::{
     component::{
-        ActiveTheme as _, Disableable as _, Sizable as _,
+        ActiveTheme as _, ElementExt as _, Disableable as _, Sizable as _,
         button::{Button, ButtonVariants as _},
         dock::{BasePanel, Panel, PanelEvent},
         input::{Input, InputEvent, InputState},
@@ -407,7 +407,14 @@ impl Render for GitPanel {
         }
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
-        let base = div().size_full().track_focus(&self.focus_handle).flex().flex_col().text_sm();
+        let (id, focus) = (cx.entity_id(), self.focus_handle.clone());
+        let base = div()
+            .size_full()
+            .track_focus(&self.focus_handle)
+            .on_prepaint(move |bounds, _, cx| crate::geometry::record(id, focus.clone(), bounds, cx))
+            .flex()
+            .flex_col()
+            .text_sm();
         let Some(status) = self.status.clone() else {
             return base.child(
                 div().p_3().text_color(muted).child(t("Ce dossier n'est pas un dépôt git.")),
