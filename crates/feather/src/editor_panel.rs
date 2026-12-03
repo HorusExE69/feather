@@ -144,7 +144,12 @@ fn python_string_prefixes(
 
 /// How many prefix letters start this string run (0 when none).
 fn string_prefix_len(text: &gpui_kit::component::input::Rope, range: &std::ops::Range<usize>) -> usize {
+    // Three bytes at most, cut at a character's start (an emoji is four).
     let end = (range.start + 3).min(range.end).min(text.len());
+    let end = text.floor_char_boundary(end).max(range.start);
+    if !text.is_char_boundary(range.start) {
+        return 0;
+    }
     let head = text.slice(range.start..end).to_string();
     let letters = head.chars().take_while(|c| matches!(c, 'f' | 'F' | 'r' | 'R' | 'b' | 'B' | 'u' | 'U' | 't' | 'T')).count();
     let quote = head[letters..].starts_with('"') || head[letters..].starts_with('\'');
@@ -170,7 +175,8 @@ fn c_string_placeholders(
     };
     let mut out = Vec::with_capacity(runs.len());
     for (range, style) in runs {
-        if style.color.is_none() || style.color != string.color || range.end > text.len() {
+        let cut = range.end > text.len() || !text.is_char_boundary(range.start) || !text.is_char_boundary(range.end);
+        if style.color.is_none() || style.color != string.color || cut {
             out.push((range, style));
             continue;
         }
@@ -956,6 +962,10 @@ mod tests {
         assert_eq!(super::string_prefix_len(&text, &(5..10)), 2);
         assert_eq!(super::string_prefix_len(&text, &(11..14)), 0, "no prefix");
         assert_eq!(super::string_prefix_len(&text, &(15..17)), 0, "letters without a quote");
+        let emoji = gpui_kit::component::input::Rope::from("\"😀\" f\"🎉\"");
+        assert_eq!(super::string_prefix_len(&emoji, &(0..6)), 0, "an emoji right after the quote");
+        assert_eq!(super::string_prefix_len(&emoji, &(1..5)), 0, "a run starting on the emoji");
+        assert_eq!(super::string_prefix_len(&emoji, &(7..14)), 1);
     }
 
     #[test]
