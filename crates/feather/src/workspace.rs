@@ -24,6 +24,7 @@ use gpui_kit::{
     *,
 };
 
+use crate::i18n::{t, tf};
 use crate::{
     config,
     editor_panel::{self, EditorPanel},
@@ -542,7 +543,7 @@ impl Workspace {
                 window.remove_window();
             }
         } else {
-            let text = crate::i18n::tf("open_path.missing", &[&path.display().to_string()], cx);
+            let text = tf("Introuvable : {}", &[&path.display().to_string()]);
             self.show_notice(text, cx);
         }
     }
@@ -1090,7 +1091,7 @@ impl Workspace {
     fn markdown_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = self.current_editor(window, cx) else { return };
         if editor.read(cx).language() != "markdown" {
-            self.show_notice("L'aperçu est pour les fichiers Markdown (.md)", cx);
+            self.show_notice(t("L'aperçu est pour les fichiers Markdown (.md)"), cx);
             return;
         }
         self.previews.retain(|v| self.dock.read(cx).panel(PanelId::from(v.entity_id())).is_some());
@@ -1274,9 +1275,9 @@ impl Workspace {
         if let lsp::Attached::Missing(server) = attached {
             let how = match cx.global::<config::Settings>().lsp.auto_install {
                 config::AutoInstall::Never => "",
-                _ => " (palette : « Installer un serveur de langage »)",
+                _ => t(" (palette : « Installer un serveur de langage »)"),
             };
-            self.show_notice(format!("{server} n'est pas installé : pas d'autocomplétion ni d'erreurs{how}"), cx);
+            self.show_notice(tf("{} n'est pas installé : pas d'autocomplétion ni d'erreurs{}", &[&server.to_string(), how]), cx);
         }
     }
 
@@ -1361,18 +1362,18 @@ impl Workspace {
         let presets = config::loaded_dir(cx).map(|dir| config::list_presets(&dir)).unwrap_or_default();
         let (prompt, options, free) = match question {
             Question::NewPreset => (
-                "Nom du nouveau preset (il deviendra l'option --nom)",
+                t("Nom du nouveau preset (il deviendra l'option --nom)"),
                 presets,
-                Some("Créer le preset « {} »"),
+                Some(t("Créer le preset « {} »")),
             ),
-            Question::OpenPreset => ("Ouvrir un preset", presets, None),
+            Question::OpenPreset => (t("Ouvrir un preset"), presets, None),
             Question::InstallServer => (
-                "Installer (ou mettre à jour) un serveur de langage",
+                t("Installer (ou mettre à jour) un serveur de langage"),
                 lsp::servers::SERVERS.iter().map(|s| s.name.to_string()).collect(),
                 None,
             ),
             Question::Snippet => (
-                "Insérer un snippet (ou tape son préfixe puis Tab)",
+                t("Insérer un snippet (ou tape son préfixe puis Tab)"),
                 self.current_editor(window, cx)
                     .map(|e| {
                         let language = e.read(cx).language();
@@ -1386,9 +1387,9 @@ impl Workspace {
                 None,
             ),
             Question::OpenPath => (
-                crate::i18n::ts("open_path.prompt", cx),
+                t("Chemin d'un fichier ou d'un dossier (pas de sélecteur de fichiers du système ici)"),
                 recent_projects(&self.project_root()).iter().map(|p| p.display().to_string()).collect(),
-                Some(crate::i18n::ts("open_path.free", cx)),
+                Some(t("Ouvrir « {} »")),
             ),
         };
         let return_focus = window.focused(cx);
@@ -1410,8 +1411,8 @@ impl Workspace {
         self.palette_split = Some(side);
         if let Some((palette, _, _)) = &self.palette {
             let prompt = match side {
-                Placement::Bottom => "Ouvrir en dessous : chercher un fichier",
-                _ => "Ouvrir à côté : chercher un fichier",
+                Placement::Bottom => t("Ouvrir en dessous : chercher un fichier"),
+                _ => t("Ouvrir à côté : chercher un fichier"),
             };
             palette.update(cx, |p, cx| p.set_prompt(prompt, cx));
         }
@@ -1649,7 +1650,7 @@ impl Workspace {
                     .path()
                     .and_then(|p| p.file_name())
                     .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "sans titre".into());
+                    .unwrap_or_else(|| t("sans titre").into());
                 let (glyph, color) = file_icon(&name, false, false);
                 let color = color.map(|c| Hsla::from(rgb(c))).unwrap_or(muted);
                 let active = self.active_editor.as_ref() == Some(&editor);
@@ -1747,7 +1748,7 @@ impl Workspace {
         if let Some(folder) = folder {
             let typed = self.terminal.update(cx, |t, cx| t.cd(&folder, cx));
             if !typed {
-                self.show_notice("Un programme tourne dans le terminal : pas de cd", cx);
+                self.show_notice(t("Un programme tourne dans le terminal : pas de cd"), cx);
             }
         }
         let terminal = self.terminal.clone();
@@ -1912,15 +1913,15 @@ impl Workspace {
         let mut commands = Self::palette_commands();
         let c = |label: &'static str, action: Box<dyn Action>| PaletteCommand { label: label.into(), action };
         commands.extend([
-            c("Envoyer le panneau à gauche", Box::new(MovePanelLeft)),
-            c("Envoyer le panneau à droite", Box::new(MovePanelRight)),
-            c("Envoyer le panneau en bas", Box::new(MovePanelDown)),
-            c("Envoyer le panneau au centre", Box::new(MovePanelCenter)),
-            c("Prendre la complétion", Box::new(editor_panel::AcceptCompletion)),
-            c("Aller à la zone de code 1", Box::new(FocusGroup1)),
-            c("Aller à la zone de code 2", Box::new(FocusGroup2)),
-            c("Aller à la zone de code 3", Box::new(FocusGroup3)),
-            c("Aller à la zone de code 4", Box::new(FocusGroup4)),
+            c(t("Envoyer le panneau à gauche"), Box::new(MovePanelLeft)),
+            c(t("Envoyer le panneau à droite"), Box::new(MovePanelRight)),
+            c(t("Envoyer le panneau en bas"), Box::new(MovePanelDown)),
+            c(t("Envoyer le panneau au centre"), Box::new(MovePanelCenter)),
+            c(t("Prendre la complétion"), Box::new(editor_panel::AcceptCompletion)),
+            c(t("Aller à la zone de code 1"), Box::new(FocusGroup1)),
+            c(t("Aller à la zone de code 2"), Box::new(FocusGroup2)),
+            c(t("Aller à la zone de code 3"), Box::new(FocusGroup3)),
+            c(t("Aller à la zone de code 4"), Box::new(FocusGroup4)),
         ]);
         commands
     }
@@ -1933,49 +1934,49 @@ impl Workspace {
         };
         let c = |label: &'static str, action: Box<dyn Action>| PaletteCommand { label: label.into(), action };
         vec![
-            c("Chercher un fichier", Box::new(OpenFileFinder)),
-            c("Ouvrir un fichier à côté (split)", Box::new(OpenBeside)),
-            c("Ouvrir un fichier en dessous (split)", Box::new(OpenBelow)),
-            c("Aller à la ligne", Box::new(GoToLine)),
-            c("Aller à la définition", Box::new(gpui_kit::component::input::GoToDefinition)),
-            c("Proposer des complétions", Box::new(gpui_kit::component::input::ShowCompletions)),
-            c("Enregistrer", Box::new(Save)),
-            c("Fermer l'onglet", Box::new(CloseTab)),
-            c("Afficher ou masquer le terminal", Box::new(ToggleTerminal)),
-            c("Terminal : aller dans le dossier du fichier", Box::new(TerminalToFileFolder)),
-            c("Afficher ou masquer les fichiers", Box::new(ToggleExplorer)),
-            c("Aller aux fichiers", Box::new(FocusExplorer)),
-            c("Aller au code", Box::new(FocusEditor)),
-            c("Commenter ou décommenter", Box::new(ToggleComment)),
-            c("Monter la ligne", Box::new(MoveLineUp)),
-            c("Descendre la ligne", Box::new(MoveLineDown)),
-            c("Dupliquer la ligne", Box::new(DuplicateLine)),
-            c("Supprimer la ligne", Box::new(DeleteLine)),
-            c("Sélectionner la ligne", Box::new(SelectLine)),
-            c("Sélectionner l'occurrence suivante", Box::new(SelectNextOccurrence)),
-            c("Ouvrir les réglages", Box::new(OpenSettings)),
-            c("Extensions", Box::new(OpenExtensions)),
-            c("Chercher dans le projet", Box::new(SearchProject)),
-            c("Mode zen (le code seul)", Box::new(ToggleZen)),
-            c("Synchroniser la config maintenant", Box::new(SyncConfig)),
-            c("Insérer un snippet…", Box::new(InsertSnippet)),
-            c("Créer un thème (créateur de thème)", Box::new(OpenThemeCreator)),
-            c("Aperçu Markdown", Box::new(MarkdownPreview)),
-            c("Ouvrir un fichier…", Box::new(crate::welcome::OpenFileDialog)),
-            c("Ouvrir un dossier…", Box::new(crate::welcome::OpenFolderDialog)),
-            c("Nouveau fichier", Box::new(crate::welcome::NewFile)),
-            c("Ouvrir settings.toml", Box::new(OpenSettingsFile)),
-            c("Ouvrir les raccourcis (keymap.toml)", Box::new(OpenKeymap)),
-            c("Créer un preset", Box::new(CreatePreset)),
-            c("Installer un serveur de langage", Box::new(InstallLanguageServer)),
-            c("Afficher ou masquer les flèches d'erreurs", Box::new(ToggleErrorArrows)),
-            c("Ouvrir un preset", Box::new(OpenPreset)),
-            c("Fichier suivant", Box::new(NextTab)),
-            c("Fichier précédent", Box::new(PreviousTab)),
-            c("Zoomer", Box::new(ZoomIn)),
-            c("Dézoomer", Box::new(ZoomOut)),
-            c("Réinitialiser le zoom", Box::new(ResetZoom)),
-            c("Quitter", Box::new(Quit)),
+            c(t("Chercher un fichier"), Box::new(OpenFileFinder)),
+            c(t("Ouvrir un fichier à côté (split)"), Box::new(OpenBeside)),
+            c(t("Ouvrir un fichier en dessous (split)"), Box::new(OpenBelow)),
+            c(t("Aller à la ligne"), Box::new(GoToLine)),
+            c(t("Aller à la définition"), Box::new(gpui_kit::component::input::GoToDefinition)),
+            c(t("Proposer des complétions"), Box::new(gpui_kit::component::input::ShowCompletions)),
+            c(t("Enregistrer"), Box::new(Save)),
+            c(t("Fermer l'onglet"), Box::new(CloseTab)),
+            c(t("Afficher ou masquer le terminal"), Box::new(ToggleTerminal)),
+            c(t("Terminal : aller dans le dossier du fichier"), Box::new(TerminalToFileFolder)),
+            c(t("Afficher ou masquer les fichiers"), Box::new(ToggleExplorer)),
+            c(t("Aller aux fichiers"), Box::new(FocusExplorer)),
+            c(t("Aller au code"), Box::new(FocusEditor)),
+            c(t("Commenter ou décommenter"), Box::new(ToggleComment)),
+            c(t("Monter la ligne"), Box::new(MoveLineUp)),
+            c(t("Descendre la ligne"), Box::new(MoveLineDown)),
+            c(t("Dupliquer la ligne"), Box::new(DuplicateLine)),
+            c(t("Supprimer la ligne"), Box::new(DeleteLine)),
+            c(t("Sélectionner la ligne"), Box::new(SelectLine)),
+            c(t("Sélectionner l'occurrence suivante"), Box::new(SelectNextOccurrence)),
+            c(t("Ouvrir les réglages"), Box::new(OpenSettings)),
+            c(t("Extensions"), Box::new(OpenExtensions)),
+            c(t("Chercher dans le projet"), Box::new(SearchProject)),
+            c(t("Mode zen (le code seul)"), Box::new(ToggleZen)),
+            c(t("Synchroniser la config maintenant"), Box::new(SyncConfig)),
+            c(t("Insérer un snippet…"), Box::new(InsertSnippet)),
+            c(t("Créer un thème (créateur de thème)"), Box::new(OpenThemeCreator)),
+            c(t("Aperçu Markdown"), Box::new(MarkdownPreview)),
+            c(t("Ouvrir un fichier…"), Box::new(crate::welcome::OpenFileDialog)),
+            c(t("Ouvrir un dossier…"), Box::new(crate::welcome::OpenFolderDialog)),
+            c(t("Nouveau fichier"), Box::new(crate::welcome::NewFile)),
+            c(t("Ouvrir settings.toml"), Box::new(OpenSettingsFile)),
+            c(t("Ouvrir les raccourcis (keymap.toml)"), Box::new(OpenKeymap)),
+            c(t("Créer un preset"), Box::new(CreatePreset)),
+            c(t("Installer un serveur de langage"), Box::new(InstallLanguageServer)),
+            c(t("Afficher ou masquer les flèches d'erreurs"), Box::new(ToggleErrorArrows)),
+            c(t("Ouvrir un preset"), Box::new(OpenPreset)),
+            c(t("Fichier suivant"), Box::new(NextTab)),
+            c(t("Fichier précédent"), Box::new(PreviousTab)),
+            c(t("Zoomer"), Box::new(ZoomIn)),
+            c(t("Dézoomer"), Box::new(ZoomOut)),
+            c(t("Réinitialiser le zoom"), Box::new(ResetZoom)),
+            c(t("Quitter"), Box::new(Quit)),
         ]
     }
 
@@ -3278,8 +3279,14 @@ while True:
 "#;
 
     /// Runs the app until `done`, letting real threads (a server) answer.
-    fn wait_until(cx: &mut VisualTestContext, mut done: impl FnMut(&mut VisualTestContext) -> bool) {
-        for _ in 0..500 {
+    fn wait_until(cx: &mut VisualTestContext, done: impl FnMut(&mut VisualTestContext) -> bool) {
+        wait_until_for(cx, 500, done)
+    }
+
+    /// `wait_until` with room for `tries` × 10 ms: a test that starts a
+    /// program waits longer (the first run after a build starts cold).
+    fn wait_until_for(cx: &mut VisualTestContext, tries: usize, mut done: impl FnMut(&mut VisualTestContext) -> bool) {
+        for _ in 0..tries {
             cx.run_until_parked();
             if done(cx) {
                 return;
@@ -3475,7 +3482,7 @@ while True:
         let state = cx.update(|_, cx| {
             workspace.read(cx).editor_of_path(&dir.join("src/main.c"), cx).unwrap().read(cx).state.clone()
         });
-        wait_until(cx, |cx| cx.update(|_, cx| state.read(cx).diagnostics().is_some_and(|d| d.len() == 1)));
+        wait_until_for(cx, 2000, |cx| cx.update(|_, cx| state.read(cx).diagnostics().is_some_and(|d| d.len() == 1)));
         let status = cx.update(|_, cx| crate::lsp::install_status(cx)).unwrap();
         assert_eq!(status, ("clangd test installé".into(), false));
         std::fs::remove_dir_all(dir).unwrap();

@@ -3,6 +3,7 @@
 //! settings.toml, comments kept, and applied at once: the file stays the
 //! only source of truth, so editing it by hand or here is the same.
 
+use crate::i18n::{t, tf};
 use gpui_kit::{
     component::{
         ActiveTheme as _, Sizable as _,
@@ -90,7 +91,7 @@ fn font_family(keys: &'static [&'static str], read: fn(&Settings) -> &String) ->
 
 fn appearance_page(cx: &App) -> SettingPage {
     let mut options: Vec<(SharedString, SharedString)> =
-        vec![("dark".into(), "Sombre".into()), ("light".into(), "Clair".into()), ("system".into(), "Comme le système".into())];
+        vec![("dark".into(), t("Sombre").into()), ("light".into(), t("Clair").into()), ("system".into(), t("Comme le système").into())];
     // The built-in and themes-folder themes, by name.
     for name in cx.try_global::<Themes>().map(|t| t.names()).unwrap_or_default() {
         options.push((name.clone(), name));
@@ -122,13 +123,20 @@ fn appearance_page(cx: &App) -> SettingPage {
         |cx| settings(cx).ui.animations(),
         |on, cx| set(&["ui", "animations"], toml_edit::value(on), cx),
     );
-    SettingPage::new("Apparence").group(
+    // Each language in its own words, so that it can be found in any.
+    let language = SettingField::dropdown(
+        vec![("fr".into(), "Français".into()), ("en".into(), "English".into()), ("system".into(), t("Comme le système").into())],
+        |cx| settings(cx).ui.language.clone().unwrap_or_else(|| "fr".into()).into(),
+        |value: SharedString, cx| set(&["ui", "language"], toml_edit::value(value.as_ref()), cx),
+    );
+    SettingPage::new(t("Apparence")).group(
         SettingGroup::new()
-            .item(SettingItem::new("Thème", theme).description("Sombre, clair, comme le système, ou un thème (Verdant, ou les tiens dans themes/)."))
-            .item(SettingItem::new("Taille du texte de l'interface", ui_size).description("Onglets, explorateur, palette."))
-            .item(SettingItem::new("Opacité de la fenêtre", opacity).description("1 : opaque. En dessous, on voit à travers ; les menus et la palette restent opaques."))
-            .item(SettingItem::new("Animations", animations).description("Curseur, ouverture des régions et défilement fluides ; transitions des menus."))
-            .item(SettingItem::new("Zoom du code", zoom).description("Agrandit le texte de l'éditeur de 1 px par cran (ctrl-= / ctrl-- / ctrl-0).")),
+            .item(SettingItem::new(t("Langue"), language).description(t("La langue de l'interface. Les fenêtres déjà ouvertes gardent certains noms jusqu'à leur réouverture.")))
+            .item(SettingItem::new(t("Thème"), theme).description(t("Sombre, clair, comme le système, ou un thème (Verdant, ou les tiens dans themes/).")))
+            .item(SettingItem::new(t("Taille du texte de l'interface"), ui_size).description(t("Onglets, explorateur, palette.")))
+            .item(SettingItem::new(t("Opacité de la fenêtre"), opacity).description(t("1 : opaque. En dessous, on voit à travers ; les menus et la palette restent opaques.")))
+            .item(SettingItem::new(t("Animations"), animations).description(t("Curseur, ouverture des régions et défilement fluides ; transitions des menus.")))
+            .item(SettingItem::new(t("Zoom du code"), zoom).description(t("Agrandit le texte de l'éditeur de 1 px par cran (ctrl-= / ctrl-- / ctrl-0)."))),
     )
 }
 
@@ -153,10 +161,10 @@ fn editor_page() -> SettingPage {
     );
     let tabs = SettingField::dropdown(
         vec![
-            ("normal".into(), "Un onglet par fichier".into()),
-            ("preview".into(), "Aperçu (comme VSCode)".into()),
-            ("collapsed".into(), "Repliés sur le côté".into()),
-            ("compact".into(), "Compacts en haut (nom au survol)".into()),
+            ("normal".into(), t("Un onglet par fichier").into()),
+            ("preview".into(), t("Aperçu (comme VSCode)").into()),
+            ("collapsed".into(), t("Repliés sur le côté").into()),
+            ("compact".into(), t("Compacts en haut (nom au survol)").into()),
         ],
         |cx| {
             match settings(cx).tabs.mode {
@@ -170,7 +178,7 @@ fn editor_page() -> SettingPage {
         |value: SharedString, cx| set(&["tabs", "mode"], toml_edit::value(value.as_ref()), cx),
     );
     let accept = SettingField::dropdown(
-        vec![("tab".into(), "Tab".into()), ("enter".into(), "Entrée".into()), ("both".into(), "Tab ou Entrée".into())],
+        vec![("tab".into(), "Tab".into()), ("enter".into(), t("Entrée").into()), ("both".into(), t("Tab ou Entrée").into())],
         |cx| {
             match settings(cx).editor.accept_completion {
                 config::AcceptCompletion::Tab => "tab",
@@ -181,20 +189,20 @@ fn editor_page() -> SettingPage {
         },
         |value: SharedString, cx| set(&["editor", "accept_completion"], toml_edit::value(value.as_ref()), cx),
     );
-    SettingPage::new("Éditeur").group(
+    SettingPage::new(t("Éditeur")).group(
         SettingGroup::new()
-            .item(SettingItem::new("Onglets", tabs).description(
-                "Aperçu : un clic simple ouvre un aperçu remplacé par le suivant. Repliés : une bande sur le côté, au survol. Compacts : seul l'onglet actif montre son nom, les autres au survol.",
+            .item(SettingItem::new(t("Onglets"), tabs).description(
+                t("Aperçu : un clic simple ouvre un aperçu remplacé par le suivant. Repliés : une bande sur le côté, au survol. Compacts : seul l'onglet actif montre son nom, les autres au survol."),
             ))
             .item(SettingItem::new("Police", font_family(&["editor", "font_family"], |s| &s.editor.font_family)))
-            .item(SettingItem::new("Taille", size))
-            .item(SettingItem::new("Sauvegarde automatique", autosave).description("Enregistre tout seul après la dernière frappe."))
-            .item(SettingItem::new("Délai de sauvegarde (ms)", delay))
-            .item(SettingItem::new("Flèches d'erreurs", arrows).description(
-                "En haut et en bas du code, pour les erreurs hors de l'écran : plus à droite, plus loin.",
+            .item(SettingItem::new(t("Taille"), size))
+            .item(SettingItem::new(t("Sauvegarde automatique"), autosave).description(t("Enregistre tout seul après la dernière frappe.")))
+            .item(SettingItem::new(t("Délai de sauvegarde (ms)"), delay))
+            .item(SettingItem::new(t("Flèches d'erreurs"), arrows).description(
+                t("En haut et en bas du code, pour les erreurs hors de l'écran : plus à droite, plus loin."),
             ))
-            .item(SettingItem::new("Prendre la complétion", accept).description(
-                "Tab : Entrée va à la ligne. La touche de Tab se change dans Raccourcis (« Prendre la complétion »).",
+            .item(SettingItem::new(t("Prendre la complétion"), accept).description(
+                t("Tab : Entrée va à la ligne. La touche de Tab se change dans Raccourcis (« Prendre la complétion »)."),
             )),
     )
 }
@@ -208,7 +216,7 @@ fn terminal_page() -> SettingPage {
     SettingPage::new("Terminal").group(
         SettingGroup::new()
             .item(SettingItem::new("Police", font_family(&["terminal", "font_family"], |s| &s.terminal.font_family)))
-            .item(SettingItem::new("Taille", size)),
+            .item(SettingItem::new(t("Taille"), size)),
     )
 }
 
@@ -217,12 +225,10 @@ fn sync_page() -> SettingPage {
         |cx| settings(cx).sync.repo.clone().unwrap_or_default().into(),
         |value: SharedString, cx| set(&["sync", "repo"], toml_edit::value(value.trim()), cx),
     );
-    SettingPage::new("Synchronisation").group(
-        SettingGroup::new().item(SettingItem::new("Dépôt git privé", repo).description(
-            "Vide au départ, par exemple git@github.com:toi/feather-config.git. La config y part 30 s après chaque \
-             modification et revient au lancement ; sur une autre machine, celle du dépôt remplace la sienne \
-             (l'ancienne est gardée de côté). Vide : pas de synchronisation.",
-        )),
+    SettingPage::new(t("Synchronisation")).group(
+        SettingGroup::new().item(SettingItem::new(t("Dépôt git privé"), repo).description(t(
+            "Vide au départ, par exemple git@github.com:toi/feather-config.git. La config y part 30 s après chaque modification et revient au lancement ; sur une autre machine, celle du dépôt remplace la sienne (l'ancienne est gardée de côté). Vide : pas de synchronisation.",
+        ))),
     )
 }
 
@@ -243,7 +249,7 @@ const LANGUAGES: &[(&[&str; 2], &str)] = &[
 /// The indentation choices: "tabs:4", "spaces:2"...
 fn indent_options() -> Vec<(SharedString, SharedString)> {
     let mut options = Vec::new();
-    for (kind, label) in [("tabs", "Tabulation"), ("spaces", "Espaces")] {
+    for (kind, label) in [("tabs", t("Tabulation")), ("spaces", t("Espaces"))] {
         for width in [2, 4, 8] {
             options.push((format!("{kind}:{width}").into(), format!("{label} ({width})").into()));
         }
@@ -270,9 +276,9 @@ fn indentation_page() -> SettingPage {
                 set(keys, toml_edit::value(table), cx);
             },
         );
-        group = group.item(SettingItem::new(label, field));
+        group = group.item(SettingItem::new(t(label), field));
     }
-    SettingPage::new("Indentation").group(group)
+    SettingPage::new(t("Indentation")).group(group)
 }
 
 /// One row per action: its name, its keys, "Modifier" and "Défaut".
@@ -281,9 +287,9 @@ fn indentation_page() -> SettingPage {
 fn servers_page(this: WeakEntity<SettingsPanel>) -> SettingPage {
     let auto = SettingField::dropdown(
         vec![
-            ("always".into(), "Tout seul, au premier fichier".into()),
-            ("ask".into(), "Quand je le demande".into()),
-            ("never".into(), "Jamais".into()),
+            ("always".into(), t("Tout seul, au premier fichier").into()),
+            ("ask".into(), t("Quand je le demande").into()),
+            ("never".into(), t("Jamais").into()),
         ],
         |cx| {
             match settings(cx).lsp.auto_install {
@@ -295,8 +301,8 @@ fn servers_page(this: WeakEntity<SettingsPanel>) -> SettingPage {
         },
         |value: SharedString, cx| set(&["lsp", "auto_install"], toml_edit::value(value.as_ref()), cx),
     );
-    let mut group = SettingGroup::new().item(SettingItem::new("Installation", auto).description(
-        "Sans sudo, dans le dossier de données de Feather. Les serveurs trouvés sur le système servent aussi.",
+    let mut group = SettingGroup::new().item(SettingItem::new(t("Installation"), auto).description(
+        t("Sans sudo, dans le dossier de données de Feather. Les serveurs trouvés sur le système servent aussi."),
     ));
     for spec in crate::lsp::servers::SERVERS {
         let this = this.clone();
@@ -307,9 +313,9 @@ fn servers_page(this: WeakEntity<SettingsPanel>) -> SettingPage {
                 .find(|(s, _)| s.name == spec.name)
                 .map(|(_, status)| status)
                 .unwrap_or_default();
-            let installed = status.starts_with("installé par Feather");
-            let running = status == "installation…";
-            let languages = if spec.languages.is_empty() { "outil".to_string() } else { spec.languages.join(", ") };
+            let installed = status.starts_with(t("installé par Feather"));
+            let running = status == t("installation…");
+            let languages = if spec.languages.is_empty() { t("outil").to_string() } else { spec.languages.join(", ") };
             let (install_this, remove_this) = (this.clone(), this.clone());
             div()
                 .w_full()
@@ -325,7 +331,7 @@ fn servers_page(this: WeakEntity<SettingsPanel>) -> SettingPage {
                 )
                 .children((!running).then(|| {
                     Button::new(SharedString::from(format!("install-{}", spec.name)))
-                        .label(if installed { "Mettre à jour".to_string() } else { format!("Installer ({})", spec.size) })
+                        .label(if installed { t("Mettre à jour").to_string() } else { tf("Installer ({})", &[spec.size]) })
                         .small()
                         .ghost()
                         .on_click(move |_, _, cx| {
@@ -335,7 +341,7 @@ fn servers_page(this: WeakEntity<SettingsPanel>) -> SettingPage {
                 }))
                 .children((installed && !running).then(|| {
                     Button::new(SharedString::from(format!("remove-{}", spec.name)))
-                        .label("Supprimer")
+                        .label(t("Supprimer"))
                         .small()
                         .ghost()
                         .on_click(move |_, _, cx| {
@@ -347,7 +353,7 @@ fn servers_page(this: WeakEntity<SettingsPanel>) -> SettingPage {
                 }))
         }));
     }
-    SettingPage::new("Serveurs de langage").group(group)
+    SettingPage::new(t("Serveurs de langage")).group(group)
 }
 
 fn shortcuts_page(this: WeakEntity<SettingsPanel>, recording: Option<SharedString>, cx: &App) -> SettingPage {
@@ -383,14 +389,14 @@ fn shortcuts_page(this: WeakEntity<SettingsPanel>, recording: Option<SharedStrin
                         .text_sm()
                         .text_color(if keys.is_some() { theme.foreground } else { muted })
                         .child(match (is_recording, keys) {
-                            (true, _) => SharedString::from("appuie sur une touche… (Échap : annuler)"),
+                            (true, _) => SharedString::from(t("appuie sur une touche… (Échap : annuler)")),
                             (false, Some(keys)) => keys.into(),
-                            (false, None) => "aucun".into(),
+                            (false, None) => t("aucun").into(),
                         }),
                 )
                 .child(
                     Button::new(SharedString::from(format!("edit-{edit_action}")))
-                        .label("Modifier")
+                        .label(t("Modifier"))
                         .small()
                         .ghost()
                         .on_click(move |_, _, cx| {
@@ -400,7 +406,7 @@ fn shortcuts_page(this: WeakEntity<SettingsPanel>, recording: Option<SharedStrin
                 )
                 .children(rebound.then(|| {
                     Button::new(SharedString::from(format!("reset-{reset_action}")))
-                        .label("Défaut")
+                        .label(t("Défaut"))
                         .small()
                         .ghost()
                         .on_click(move |_, _, cx| {
@@ -412,7 +418,7 @@ fn shortcuts_page(this: WeakEntity<SettingsPanel>, recording: Option<SharedStrin
                 }))
         }));
     }
-    SettingPage::new("Raccourcis").group(group)
+    SettingPage::new(t("Raccourcis")).group(group)
 }
 
 impl BasePanel for SettingsPanel {
@@ -423,11 +429,11 @@ impl BasePanel for SettingsPanel {
 
 impl Panel for SettingsPanel {
     fn tab_name(&self, _: &App) -> Option<SharedString> {
-        Some("Réglages".into())
+        Some(t("Réglages").into())
     }
 
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        "Réglages"
+        t("Réglages")
     }
 
     fn inner_padding(&self, _: &App) -> bool {
@@ -452,7 +458,7 @@ impl Render for SettingsPanel {
         // With a preset (feather --speed), say where the changes go.
         if let Some(name) = config::active_preset(cx) {
             let note: SharedString =
-                format!("Preset --{name} actif : les changements vont dans presets/{name}.toml.").into();
+                tf("Preset --{} actif : les changements vont dans presets/{}.toml.", &[&name, &name]).into();
             pages = pages.into_iter().map(|page| page.description(note.clone())).collect();
         }
         pages.push(shortcuts_page(this, recording, cx));

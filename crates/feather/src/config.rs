@@ -9,6 +9,7 @@
 //! runs. A mistake (unknown key, unknown action) is reported with its line,
 //! and the last valid configuration stays in use.
 
+use crate::i18n::{t, tf};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -253,7 +254,7 @@ impl Settings {
         let settings = self;
         for (language, indent) in &settings.indent {
             if indent.tab_size().is_none() {
-                return Err(format!("indent.{language} : il faut soit tabs, soit spaces (pas les deux)"));
+                return Err(tf("indent.{} : il faut soit tabs, soit spaces (pas les deux)", &[language]));
             }
         }
         Ok(settings)
@@ -348,7 +349,7 @@ pub fn apply_keymap(user: &[UserBinding], cx: &mut App) -> Result<(), String> {
     for binding in user {
         let action = match &binding.action {
             None => Box::new(NoAction) as Box<dyn gpui_kit::Action>,
-            Some(name) => cx.build_action(name, None).map_err(|_| format!("action inconnue « {name} »"))?,
+            Some(name) => cx.build_action(name, None).map_err(|_| tf("action inconnue « {} »", &[name]))?,
         };
         let context = binding
             .context
@@ -356,7 +357,7 @@ pub fn apply_keymap(user: &[UserBinding], cx: &mut App) -> Result<(), String> {
             .transpose()
             .map_err(|e| e.to_string())?;
         let key_binding = KeyBinding::load(&binding.keys, action, context, false, None, cx)
-            .map_err(|_| format!("touches invalides « {} »", binding.keys))?;
+            .map_err(|_| tf("touches invalides « {} »", &[&binding.keys]))?;
         bindings.push(key_binding);
     }
     let base = cx.try_global::<BaseKeymap>().map(|b| b.0.clone()).unwrap_or_default();
@@ -676,10 +677,10 @@ pub fn check_preset_name(name: &str) -> Result<(), String> {
     let valid = name.chars().next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
         && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
     if !valid {
-        return Err(format!("« {name} » : un preset s'appelle en minuscules, chiffres, - ou _ (ex. speed)"));
+        return Err(tf("« {} » : un preset s'appelle en minuscules, chiffres, - ou _ (ex. speed)", &[name]));
     }
     if RESERVED_FLAGS.contains(&name) {
-        return Err(format!("« {name} » est déjà une option de Feather (--{name})"));
+        return Err(tf("« {} » est déjà une option de Feather (--{})", &[name, name]));
     }
     Ok(())
 }
@@ -772,7 +773,7 @@ impl Themes {
 pub fn parse_theme(text: &str) -> Result<ThemeConfig, String> {
     let theme: ThemeConfig = toml::from_str(text).map_err(|e| e.to_string())?;
     if theme.name.is_empty() {
-        return Err("il manque name = \"…\"".into());
+        return Err(t("il manque name = \"…\"").into());
     }
     Ok(theme)
 }
@@ -852,11 +853,11 @@ pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
     };
     if unknown {
         cx.global_mut::<ConfigErrors>().settings =
-            Some(format!("settings.toml : thème inconnu « {} » (sombre à la place)", settings.theme));
+            Some(tf("settings.toml : thème inconnu « {} » (sombre à la place)", &[&settings.theme]));
     }
     Theme::change(mode, None, cx);
     cx.set_reduce_motion(!settings.ui.animations());
-    cx.set_global(crate::i18n::Lang::from_setting(settings.ui.language.as_deref().unwrap_or("fr")));
+    crate::i18n::set(crate::i18n::Lang::from_setting(settings.ui.language.as_deref().unwrap_or("fr")));
     let ui_size = settings.ui.font_size.unwrap_or(ui_default_font_size(cx)).max(8.);
     let theme = Theme::global_mut(cx);
     theme.mono_font_family = settings.editor.font_family.clone().into();
@@ -1049,7 +1050,7 @@ fn edit_keymap(section: &str, cx: &mut App, edit: impl FnOnce(&mut toml_edit::Ta
     let text = keymap_text(cx);
     let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| e.to_string())?;
     let entry = doc.as_table_mut().entry(section).or_insert_with(|| toml_edit::Item::Table(toml_edit::Table::new()));
-    let table = entry.as_table_mut().ok_or_else(|| format!("[{section}] n'est pas une section"))?;
+    let table = entry.as_table_mut().ok_or_else(|| tf("[{}] n'est pas une section", &[section]))?;
     edit(table);
     let new_text = doc.to_string();
     let bindings = parse_keymap(&new_text)?;
@@ -1085,7 +1086,7 @@ pub fn edit_toml(text: &str, keys: &[&str], value: toml_edit::Item) -> Result<St
     let mut table = doc.as_table_mut();
     for key in tables {
         let entry = table.entry(key).or_insert_with(|| toml_edit::Item::Table(toml_edit::Table::new()));
-        table = entry.as_table_mut().ok_or_else(|| format!("{key} n'est pas une table"))?;
+        table = entry.as_table_mut().ok_or_else(|| tf("{} n'est pas une table", &[key]))?;
     }
     // Replace the value only: the key keeps the comments attached to it.
     match table.entry(last) {

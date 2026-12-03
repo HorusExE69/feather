@@ -2,6 +2,7 @@
 //! reads, beside its editor, following what you type. Images are found next
 //! to the file.
 
+use crate::i18n::tf;
 use std::path::PathBuf;
 
 use gpui_kit::{
@@ -35,7 +36,7 @@ impl MarkdownView {
             let file = editor.read(cx).path().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
             Self {
                 focus_handle: cx.focus_handle(),
-                name: format!("Aperçu {}", file.unwrap_or_default()).into(),
+                name: tf("Aperçu {}", &[&file.unwrap_or_default()]).into(),
                 editor,
                 _changes: changes,
             }

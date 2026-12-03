@@ -12,6 +12,7 @@ pub mod install;
 pub mod rpc;
 pub mod servers;
 
+use crate::i18n::{t, tf};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -273,8 +274,8 @@ pub(crate) fn finish_install(spec: &'static ServerSpec, result: Result<install::
 
 /// Removes Feather's copy of a server, stopping it first.
 pub fn remove_server(name: &str, cx: &mut App) -> Result<(), String> {
-    let spec = servers::spec_by_name(name).ok_or("serveur inconnu")?;
-    let folder = servers_folder(cx).ok_or("pas de dossier de serveurs")?;
+    let spec = servers::spec_by_name(name).ok_or(t("serveur inconnu"))?;
+    let folder = servers_folder(cx).ok_or(t("pas de dossier de serveurs"))?;
     let servers = cx.default_global::<Servers>();
     servers.running.retain(|(name, _), _| *name != spec.name);
     servers.installs.remove(spec.name);
@@ -287,13 +288,13 @@ pub fn install_status(cx: &App) -> Option<(SharedString, bool)> {
     servers.installs.iter().find_map(|(name, state)| match state {
         InstallState::Running => {
             let size = servers::spec_by_name(name).map(|s| s.size).unwrap_or("");
-            Some((format!("Installation de {name} ({size})…").into(), false))
+            Some((tf("Installation de {} ({})…", &[&name.to_string(), &size.to_string()]).into(), false))
         }
         InstallState::Done { version, at } if at.elapsed() < Duration::from_secs(6) => {
             Some((format!("{name} {version} installé").trim().to_string().into(), false))
         }
         InstallState::Failed { error, at } if at.elapsed() < Duration::from_secs(20) => {
-            Some((format!("Installation de {name} impossible : {error}").into(), true))
+            Some((tf("Installation de {} impossible : {}", &[&name.to_string(), &error.to_string()]).into(), true))
         }
         _ => None,
     })
@@ -307,14 +308,14 @@ pub fn server_rows(cx: &App) -> Vec<(&'static ServerSpec, String)> {
         .iter()
         .map(|spec| {
             let status = match installs.get(spec.name) {
-                Some(InstallState::Running) => "installation…".to_string(),
+                Some(InstallState::Running) => t("installation…").to_string(),
                 _ => match folder.as_deref().and_then(|dir| install::installed(dir, spec)) {
-                    Some(installed) if installed.version.is_empty() => "installé par Feather".to_string(),
-                    Some(installed) => format!("installé par Feather ({})", installed.version),
+                    Some(installed) if installed.version.is_empty() => t("installé par Feather").to_string(),
+                    Some(installed) => tf("installé par Feather ({})", &[&installed.version]),
                     None if !cfg!(test) && servers::find_command_in(None, spec).is_some() => {
-                        "trouvé sur le système".to_string()
+                        t("trouvé sur le système").to_string()
                     }
-                    None => "pas installé".to_string(),
+                    None => t("pas installé").to_string(),
                 },
             };
             (spec, status)
@@ -381,7 +382,7 @@ impl Server {
             }
         };
         let (Some(stdout), Some(stdin)) = (child.stdout.take(), child.stdin.take()) else {
-            this.status = Status::Failed(format!("{} : pas d'entrée/sortie", spec.name));
+            this.status = Status::Failed(tf("{} : pas d'entrée/sortie", &[spec.name]));
             return this;
         };
         let settings = serde_json::from_str(spec.settings).unwrap_or(serde_json::Value::Null);

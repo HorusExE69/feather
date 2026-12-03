@@ -7,6 +7,7 @@
 //! `tar` on Windows): nothing more in Feather itself. Each installed server
 //! has a `feather.toml` in its folder saying where its program is.
 
+use crate::i18n::tf;
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -100,9 +101,9 @@ fn install_github(dir: &Path, repo: &str, prefix: &str, program: &str) -> Result
             format!("https://api.github.com/repos/{repo}/releases/latest"),
         ),
     )?;
-    let release: Release = serde_json::from_str(&json).map_err(|e| format!("GitHub : réponse illisible ({e})"))?;
+    let release: Release = serde_json::from_str(&json).map_err(|e| tf("GitHub : réponse illisible ({})", &[&e.to_string()]))?;
     let asset = pick_asset(&release.assets, prefix, os_word())
-        .ok_or_else(|| format!("pas d'archive {prefix}{}-….zip dans {} {}", os_word(), repo, release.tag_name))?;
+        .ok_or_else(|| tf("pas d'archive {}{}-….zip dans {} {}", &[&prefix.to_string(), &os_word().to_string(), &repo.to_string(), &release.tag_name]))?;
     let archive = dir.join("download.zip");
     let partial = dir.join("download.zip.part");
     run(Command::new("curl")
@@ -121,7 +122,7 @@ fn install_github(dir: &Path, repo: &str, prefix: &str, program: &str) -> Result
     let _ = std::fs::remove_file(&archive);
     unpacked?;
     let name = if cfg!(windows) { format!("{program}.exe") } else { program.to_string() };
-    let command = find_file(&target, &name).ok_or_else(|| format!("{name} introuvable dans l'archive"))?;
+    let command = find_file(&target, &name).ok_or_else(|| tf("{} introuvable dans l'archive", &[&name.to_string()]))?;
     make_executable(&command);
     // Older versions go.
     if let Ok(entries) = std::fs::read_dir(dir) {
@@ -149,7 +150,7 @@ fn install_pip(dir: &Path, package: &str, command: &str) -> Result<Installed, St
         .unwrap_or_default();
     let program = bin.join(if cfg!(windows) { format!("{command}.exe") } else { command.to_string() });
     if !program.is_file() {
-        return Err(format!("{} introuvable après l'installation", program.display()));
+        return Err(tf("{} introuvable après l'installation", &[&program.display().to_string()]));
     }
     Ok(Installed { command: program, version })
 }
@@ -158,12 +159,12 @@ fn install_npm(dir: &Path, package: &str, command: &str) -> Result<Installed, St
     let node = run_output(Command::new("node").arg("--version")).map_err(|_| "Node n'est pas installé".to_string())?;
     let major = node.trim().trim_start_matches('v').split('.').next().and_then(|m| m.parse::<u32>().ok()).unwrap_or(0);
     if major < 18 {
-        return Err(format!("Node {} est trop ancien pour {package} (il faut 18 ou plus)", node.trim()));
+        return Err(tf("Node {} est trop ancien pour {} (il faut 18 ou plus)", &[node.trim(), &package.to_string()]));
     }
     run(Command::new("npm").args(["install", "--silent", "--prefix"]).arg(dir).arg(package))?;
     let program = dir.join("node_modules").join(".bin").join(if cfg!(windows) { format!("{command}.cmd") } else { command.to_string() });
     if !program.is_file() {
-        return Err(format!("{} introuvable après l'installation", program.display()));
+        return Err(tf("{} introuvable après l'installation", &[&program.display().to_string()]));
     }
     Ok(Installed { command: program, version: String::new() })
 }

@@ -12,6 +12,7 @@
 //! config; a repo that has one replaces it, the old folder being kept in the
 //! state folder (config-backup-…).
 
+use crate::i18n::{t, tf};
 use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -34,15 +35,15 @@ pub enum Outcome {
 impl Outcome {
     pub fn describe(&self) -> String {
         match self {
-            Outcome::UpToDate => "Config déjà à jour".into(),
-            Outcome::Synced { received: true, sent: true } => "Config envoyée et mise à jour".into(),
-            Outcome::Synced { received: true, .. } => "Config mise à jour depuis le dépôt".into(),
-            Outcome::Synced { .. } => "Config envoyée".into(),
-            Outcome::Initialized => "Dépôt de config créé avec la config de cette machine".into(),
+            Outcome::UpToDate => t("Config déjà à jour").into(),
+            Outcome::Synced { received: true, sent: true } => t("Config envoyée et mise à jour").into(),
+            Outcome::Synced { received: true, .. } => t("Config mise à jour depuis le dépôt").into(),
+            Outcome::Synced { .. } => t("Config envoyée").into(),
+            Outcome::Initialized => t("Dépôt de config créé avec la config de cette machine").into(),
             Outcome::Adopted { backup: Some(b) } => {
-                format!("Config du dépôt adoptée (l'ancienne est dans {})", b.display())
+                tf("Config du dépôt adoptée (l'ancienne est dans {})", &[&b.display().to_string()])
             }
-            Outcome::Adopted { backup: None } => "Config du dépôt adoptée".into(),
+            Outcome::Adopted { backup: None } => t("Config du dépôt adoptée").into(),
         }
     }
 }
@@ -89,7 +90,7 @@ pub fn start(notice: impl Fn(String, &mut gpui_kit::App) + 'static, cx: &mut gpu
                 None => {
                     if requested {
                         cx.update(|cx| {
-                            notice("Pas de dépôt de synchronisation : [sync] repo dans settings.toml".into(), cx)
+                            notice(t("Pas de dépôt de synchronisation : [sync] repo dans settings.toml").into(), cx)
                         });
                     }
                 }
@@ -110,14 +111,14 @@ pub fn start(notice: impl Fn(String, &mut gpui_kit::App) + 'static, cx: &mut gpu
                         synced_at = Some(Instant::now());
                         synced_repo = Some(repo);
                         cx.update(|cx| {
-                            let error = result.as_ref().err().map(|e| format!("Synchronisation : {}", first_line(e)));
+                            let error = result.as_ref().err().map(|e| tf("Synchronisation : {}", &[first_line(e)]));
                             cx.global_mut::<crate::config::ConfigErrors>().sync = error;
                             match &result {
                                 Ok(outcome @ (Outcome::Initialized | Outcome::Adopted { .. })) => {
                                     notice(outcome.describe(), cx)
                                 }
                                 Ok(outcome) if requested => notice(outcome.describe(), cx),
-                                Err(e) if requested => notice(format!("Synchronisation : {}", first_line(e)), cx),
+                                Err(e) if requested => notice(tf("Synchronisation : {}", &[first_line(e)]), cx),
                                 _ => {}
                             }
                             cx.refresh_windows();
@@ -158,10 +159,9 @@ pub fn sync(dir: &Path, repo: &str, backups: &Path) -> Result<Outcome, String> {
             if committed {
                 let _ = git(dir, &["reset", "-q", &format!("{before}~1")]);
             }
-            return Err(format!(
+            return Err(tf(
                 "conflit avec le dépôt de config ({}) : à régler à la main dans {}",
-                first_line(&e),
-                dir.display()
+                &[first_line(&e), &dir.display().to_string()],
             ));
         }
     }

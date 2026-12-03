@@ -3,6 +3,7 @@
 //! guide, commands and keys, where it comes from, its error if any). A tab
 //! of its own, like a file, not a page of the settings.
 
+use crate::i18n::t;
 use gpui_kit::{
     component::{
         ActiveTheme as _, Sizable as _,
@@ -71,7 +72,7 @@ pub(crate) fn toggle(name: &str, cx: &mut App) {
 /// Where an extension comes from, in words.
 fn origin(info: &Info) -> String {
     match &info.origin {
-        Origin::BuiltIn => "fournie avec Feather".to_string(),
+        Origin::BuiltIn => t("fournie avec Feather").to_string(),
         Origin::User(path) => path.display().to_string(),
     }
 }
@@ -82,7 +83,7 @@ impl ExtensionsPanel {
         let name = info.name.clone();
         div().flex_none().w(px(110.)).flex().justify_end().child(
             Button::new(SharedString::from(format!("toggle-{}", info.name)))
-                .label(if info.enabled { "Désactiver" } else { "Activer" })
+                .label(if info.enabled { t("Désactiver") } else { t("Activer") })
                 .small()
                 .ghost()
                 .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
@@ -98,7 +99,7 @@ impl ExtensionsPanel {
         div()
             .text_xs()
             .text_color(if info.enabled { theme.success } else { theme.muted_foreground })
-            .child(if info.enabled { "activée" } else { "coupée" })
+            .child(if info.enabled { t("activée") } else { t("coupée") })
     }
 
     fn render_list(&self, infos: Vec<Info>, cx: &mut Context<Self>) -> Div {
@@ -161,7 +162,7 @@ impl ExtensionsPanel {
         let theme = cx.theme();
         let (muted, danger, border) = (theme.muted_foreground, theme.danger, theme.border);
         let guide = if info.guide.trim().is_empty() {
-            "Pas de guide pour cette extension.".to_string()
+            t("Pas de guide pour cette extension.").to_string()
         } else {
             info.guide.clone()
         };
@@ -193,10 +194,10 @@ impl ExtensionsPanel {
             )
             .when(!info.description.is_empty(), |d| d.child(div().child(info.description.clone())))
             .children(info.error.clone().map(|e| div().text_sm().text_color(danger).child(e)))
-            .child(div().pt_2().border_t_1().border_color(border).font_weight(FontWeight::SEMIBOLD).child("Guide"))
+            .child(div().pt_2().border_t_1().border_color(border).font_weight(FontWeight::SEMIBOLD).child(t("Guide")))
             .children(paragraphs(&guide))
             .when(!info.commands.is_empty(), |d| {
-                d.child(div().pt_2().border_t_1().border_color(border).font_weight(FontWeight::SEMIBOLD).child("Commandes"))
+                d.child(div().pt_2().border_t_1().border_color(border).font_weight(FontWeight::SEMIBOLD).child(t("Commandes")))
                     .children(info.commands.iter().map(|c| {
                         div()
                             .flex()

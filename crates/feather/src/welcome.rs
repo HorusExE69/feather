@@ -70,7 +70,7 @@ pub fn short_path(path: &Path) -> String {
 pub fn render(project: bool, recent: &[PathBuf], cx: &App) -> AnyElement {
     let theme = cx.theme();
     let (muted, fg) = (theme.muted_foreground, theme.foreground);
-    let t = crate::i18n::t;
+    use crate::i18n::t;
     let action_row = |id: &'static str, label: String, keys: &'static str, action: Box<dyn Action>| {
         div()
             .flex()
@@ -91,20 +91,20 @@ pub fn render(project: bool, recent: &[PathBuf], cx: &App) -> AnyElement {
         .items_center()
         .gap_1()
         .child(div().text_3xl().text_color(fg).child("Feather"))
-        .child(div().pb_4().text_sm().text_color(muted).child(t("welcome.tagline", cx)))
-        .child(action_row("welcome-open-file", t("welcome.open_file", cx), "ctrl-o", Box::new(OpenFileDialog)))
-        .child(action_row("welcome-open-folder", t("welcome.open_folder", cx), "ctrl-k ctrl-o", Box::new(OpenFolderDialog)));
+        .child(div().pb_4().text_sm().text_color(muted).child(t("Un éditeur de code rapide et minimaliste")))
+        .child(action_row("welcome-open-file", t("Ouvrir un fichier…").to_string(), "ctrl-o", Box::new(OpenFileDialog)))
+        .child(action_row("welcome-open-folder", t("Ouvrir un dossier…").to_string(), "ctrl-k ctrl-o", Box::new(OpenFolderDialog)));
     if project {
         column = column.child(action_row(
             "welcome-find",
-            t("welcome.find_file", cx),
+            t("Chercher un fichier du projet").to_string(),
             "ctrl-p",
             Box::new(crate::workspace::OpenFileFinder),
         ));
     }
-    column = column.child(action_row("welcome-new", t("welcome.new_file", cx), "ctrl-n", Box::new(NewFile)));
+    column = column.child(action_row("welcome-new", t("Nouveau fichier").to_string(), "ctrl-n", Box::new(NewFile)));
     if !recent.is_empty() {
-        column = column.child(div().pt_4().pb_1().text_sm().text_color(muted).child(t("welcome.recent", cx)));
+        column = column.child(div().pt_4().pb_1().text_sm().text_color(muted).child(t("Récents")));
         for (ix, path) in recent.iter().enumerate() {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let target = path.clone();
@@ -131,7 +131,7 @@ pub fn render(project: bool, recent: &[PathBuf], cx: &App) -> AnyElement {
             );
         }
     }
-    column = column.child(div().pt_6().text_xs().text_color(muted).child(t("welcome.type_hint", cx)));
+    column = column.child(div().pt_6().text_xs().text_color(muted).child(t("Ou commence simplement à taper : c'est un nouveau fichier.")));
     div()
         .absolute()
         .inset_0()

@@ -4,6 +4,7 @@
 //! through a channel, and each frame draws the visible grid as one styled
 //! text line per row, merging cells that share a style into a single run.
 
+use crate::i18n::t;
 use std::{borrow::Cow, path::PathBuf, sync::Arc};
 
 use alacritty_terminal::{
@@ -274,7 +275,7 @@ impl TerminalPanel {
                 }
             }
             TermEvent::ChildExit(_) | TermEvent::Exit => {
-                self.title = "Terminal (terminé)".into();
+                self.title = t("Terminal (terminé)").into();
                 cx.notify();
             }
             _ => {}

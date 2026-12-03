@@ -5,6 +5,7 @@
 //! Hovering an arrow shows the line, alt shows the message, a click goes
 //! there. F8 / shift-F8 go to the next / previous error.
 
+use crate::i18n::{t, tf};
 use std::ops::Range;
 
 use gpui_kit::{prelude::FluentBuilder as _, *};
@@ -114,14 +115,14 @@ impl Render for ArrowTip {
                 div()
                     .flex()
                     .gap_2()
-                    .child(div().text_color(muted).child(format!("Ligne {}", self.line + 1)))
+                    .child(div().text_color(muted).child(tf("Ligne {}", &[&(self.line + 1).to_string()])))
                     .child(div().overflow_hidden().whitespace_nowrap().font_family(font).child(self.code.clone())),
             )
             .map(|d| {
                 if details {
                     d.children(self.messages.iter().map(|m| div().pt_1().child(m.clone())))
                 } else {
-                    let hint = if count > 1 { format!("{count} problèmes ici · alt : détails · clic : y aller") } else { "alt : détails · clic : y aller".to_string() };
+                    let hint = if count > 1 { tf("{} problèmes ici · alt : détails · clic : y aller", &[&count.to_string()]) } else { t("alt : détails · clic : y aller").to_string() };
                     d.child(div().pt_1().text_xs().text_color(muted).child(hint))
                 }
             })

@@ -2,6 +2,7 @@
 //! by file. A click opens the file on the match, selected. The search runs
 //! off the interface's thread, 150 ms after the last keystroke.
 
+use crate::i18n::{t, tf};
 use std::{path::PathBuf, time::Duration};
 
 use gpui_kit::{
@@ -41,7 +42,7 @@ impl EventEmitter<SearchEvent> for SearchPanel {}
 impl SearchPanel {
     pub fn new(roots: Vec<PathBuf>, window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder("Chercher dans le projet"));
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder(t("Chercher dans le projet")));
             let changes = cx.subscribe(&input, |this: &mut Self, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.schedule(cx);
@@ -101,11 +102,11 @@ impl BasePanel for SearchPanel {
 
 impl Panel for SearchPanel {
     fn tab_name(&self, _: &App) -> Option<SharedString> {
-        Some("Recherche".into())
+        Some(t("Recherche").into())
     }
 
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        "Recherche"
+        t("Recherche")
     }
 }
 
@@ -125,12 +126,10 @@ impl Render for SearchPanel {
         let total: usize = self.results.iter().map(|f| f.lines.len()).sum();
         let summary = match self.took {
             None => String::new(),
-            Some(_) if self.results.is_empty() => "Aucun résultat".to_string(),
-            Some((took, capped)) => format!(
-                "{total}{} ligne(s) dans {} fichier(s) · {} ms",
-                if capped { "+" } else { "" },
-                self.results.len(),
-                took.as_millis()
+            Some(_) if self.results.is_empty() => t("Aucun résultat").to_string(),
+            Some((took, capped)) => tf(
+                "{}{} ligne(s) dans {} fichier(s) · {} ms",
+                &[&total.to_string(), if capped { "+" } else { "" }, &self.results.len().to_string(), &took.as_millis().to_string()],
             ),
         };
         let mut rows: Vec<AnyElement> = Vec::new();

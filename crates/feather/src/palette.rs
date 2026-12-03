@@ -8,6 +8,7 @@
 //! was, and only then dispatches the action, so editor commands (toggle
 //! comment...) reach the editor.
 
+use crate::i18n::{t, tf};
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{
@@ -334,8 +335,8 @@ impl Palette {
             Mode::Ask => {
                 if self.answers.is_empty() {
                     let hint = match self.question.as_ref().and_then(|q| q.free) {
-                        Some(_) => "Tape un nom",
-                        None => "Aucun preset : crée-en un (« Créer un preset »)",
+                        Some(_) => t("Tape un nom"),
+                        None => t("Aucun preset : crée-en un (« Créer un preset »)"),
                     };
                     return vec![CommandItem::new().label(hint).disabled(true)];
                 }
@@ -343,8 +344,8 @@ impl Palette {
             }
             Mode::Line => {
                 let label = match self.line_number() {
-                    Some(n) => format!("Aller à la ligne {n}"),
-                    None => "Tape un numéro de ligne".into(),
+                    Some(n) => tf("Aller à la ligne {}", &[&n.to_string()]),
+                    None => t("Tape un numéro de ligne").into(),
                 };
                 vec![CommandItem::new().label(label)]
             }
@@ -387,9 +388,9 @@ impl Render for Palette {
             this.update(cx, |_, cx| cx.emit(PaletteEvent::Dismissed)).ok();
         };
         let placeholder = match self.mode() {
-            Mode::Files => self.prompt.unwrap_or("Chercher un fichier  (> commandes, : ligne)"),
-            Mode::Commands => "Chercher une commande",
-            Mode::Line => "Numéro de ligne",
+            Mode::Files => self.prompt.unwrap_or(t("Chercher un fichier  (> commandes, : ligne)")),
+            Mode::Commands => t("Chercher une commande"),
+            Mode::Line => t("Numéro de ligne"),
             Mode::Ask => self.prompt.unwrap_or(""),
         };
         Command::new(&self.state)

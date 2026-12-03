@@ -26,6 +26,7 @@
 //! done = function(ctx, result) … end }`, which runs a program in the
 //! background (result.code, result.stdout, result.stderr).
 
+use crate::i18n::tf;
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -215,7 +216,7 @@ impl Extensions {
 
     /// The first extension that failed, for the status bar.
     pub fn first_error(&self) -> Option<String> {
-        self.loaded.iter().find_map(|l| l.info.error.as_ref().map(|e| format!("extension {} : {e}", l.info.name)))
+        self.loaded.iter().find_map(|l| l.info.error.as_ref().map(|e| tf("extension {} : {}", &[&l.info.name, &e.to_string()])))
     }
 
     /// The themes of the enabled extensions.
@@ -349,7 +350,7 @@ fn install_api(lua: &Lua, registered: &Rc<RefCell<Registered>>) -> mlua::Result<
         "on",
         lua.create_function(move |lua, (event, run): (String, Function)| {
             if !matches!(event.as_str(), "save" | "open") {
-                return Err(mlua::Error::runtime(format!("feather.on : événement inconnu « {event} » (save, open)")));
+                return Err(mlua::Error::runtime(tf("feather.on : événement inconnu « {} » (save, open)", &[&event.to_string()])));
             }
             r.borrow_mut().hooks.entry(event).or_default().push(lua.create_registry_value(run)?);
             Ok(())

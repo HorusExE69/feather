@@ -4,6 +4,7 @@
 //! from the current theme and saves `themes/<name>.toml` as you go, so the
 //! window shows the theme while you make it.
 
+use crate::i18n::{t, tf};
 use std::path::PathBuf;
 
 use gpui_kit::{
@@ -115,7 +116,7 @@ impl ThemeCreator {
     pub fn new(window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
             let seed = Seed::current(cx);
-            let start_name = format!("{} (perso)", seed.name);
+            let start_name = tf("{} (perso)", &[&seed.name]);
             let name = cx.new(|cx| InputState::new(window, cx).default_value(start_name));
             let mut subscriptions = vec![cx.subscribe(&name, |this: &mut Self, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -144,7 +145,7 @@ impl ThemeCreator {
 
     fn theme_name(&self, cx: &App) -> String {
         let name = self.name.read(cx).value().trim().to_string();
-        if name.is_empty() { "Mon thème".into() } else { name }
+        if name.is_empty() { t("Mon thème").into() } else { name }
     }
 
     /// The theme file's text.
@@ -190,7 +191,7 @@ impl ThemeCreator {
         let path = dir.join("themes").join(format!("{}.toml", file_name(&name)));
         let written = std::fs::create_dir_all(dir.join("themes")).and_then(|_| std::fs::write(&path, self.to_toml(cx)));
         if let Err(e) = written {
-            self.message = Some(format!("Impossible d'écrire {} : {e}", path.display()));
+            self.message = Some(tf("Impossible d'écrire {} : {}", &[&path.display().to_string(), &e.to_string()]));
             cx.notify();
             return;
         }
@@ -203,7 +204,7 @@ impl ThemeCreator {
                 self.message = Some(e);
             }
         }
-        self.message = Some(format!("Enregistré dans {}", path.display()));
+        self.message = Some(tf("Enregistré dans {}", &[&path.display().to_string()]));
         cx.notify();
     }
 }
@@ -261,7 +262,7 @@ impl Seed {
                 dark,
                 file: toml::Value::try_from(&*config).ok(),
             },
-            None => Seed { name: if dark { "Sombre".into() } else { "Clair".into() }, dark, file: None },
+            None => Seed { name: if dark { t("Sombre").into() } else { t("Clair").into() }, dark, file: None },
         }
     }
 
@@ -336,11 +337,11 @@ impl BasePanel for ThemeCreator {
 
 impl Panel for ThemeCreator {
     fn tab_name(&self, _: &App) -> Option<SharedString> {
-        Some("Créateur de thème".into())
+        Some(t("Créateur de thème").into())
     }
 
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        "Créateur de thème"
+        t("Créateur de thème")
     }
 }
 
@@ -369,7 +370,7 @@ impl Render for ThemeCreator {
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().text_xl().child("Créateur de thème"))
+            .child(div().text_xl().child(t("Créateur de thème")))
             .child(div().text_sm().text_color(muted).child(
                 "Chaque changement est enregistré dans le dossier themes/ et appliqué tout de suite. \
                  Pour revenir en arrière, choisis un autre thème dans les réglages.",
@@ -379,7 +380,7 @@ impl Render for ThemeCreator {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(div().w(px(200.)).child("Nom du thème"))
+                    .child(div().w(px(200.)).child(t("Nom du thème")))
                     .child(div().w(px(320.)).child(Input::new(&self.name))),
             )
             .child(
@@ -387,9 +388,9 @@ impl Render for ThemeCreator {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(div().w(px(200.)).child("Mode"))
+                    .child(div().w(px(200.)).child(t("Mode")))
                     .child(
-                        Button::new("mode-dark").label("Sombre").small().when(self.dark, |b| b.primary()).when(!self.dark, |b| b.ghost()).on_click(
+                        Button::new("mode-dark").label(t("Sombre")).small().when(self.dark, |b| b.primary()).when(!self.dark, |b| b.ghost()).on_click(
                             cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.dark = true;
                                 this.schedule_save(cx);
@@ -397,7 +398,7 @@ impl Render for ThemeCreator {
                         ),
                     )
                     .child(
-                        Button::new("mode-light").label("Clair").small().when(!self.dark, |b| b.primary()).when(self.dark, |b| b.ghost()).on_click(
+                        Button::new("mode-light").label(t("Clair")).small().when(!self.dark, |b| b.primary()).when(self.dark, |b| b.ghost()).on_click(
                             cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.dark = false;
                                 this.schedule_save(cx);
@@ -408,24 +409,24 @@ impl Render for ThemeCreator {
 
         // The look's settings (settings.toml, they apply whatever the theme).
         body = body
-            .child(heading("Effets"))
+            .child(heading(t("Effets")))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(div().w(px(200.)).child("Fluidité"))
+                    .child(div().w(px(200.)).child(t("Fluidité")))
                     .child(Switch::new("theme-animations").checked(animations).on_click(|on, _, cx| {
                         let _ = config::set_setting(&["ui", "animations"], toml_edit::value(*on), cx);
                     }))
-                    .child(div().text_sm().text_color(muted).child("curseur, défilement et panneaux qui glissent")),
+                    .child(div().text_sm().text_color(muted).child(t("curseur, défilement et panneaux qui glissent"))),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(div().w(px(200.)).child("Opacité de la fenêtre"))
+                    .child(div().w(px(200.)).child(t("Opacité de la fenêtre")))
                     .child(Button::new("opacity-down").label("−").small().ghost().on_click(move |_, _, cx| {
                         let value = ((opacity - 0.05).max(0.2) * 100.).round() / 100.;
                         let _ = config::set_setting(&["ui", "opacity"], toml_edit::value(value as f64), cx);
@@ -435,14 +436,14 @@ impl Render for ThemeCreator {
                         let value = ((opacity + 0.05).min(1.) * 100.).round() / 100.;
                         let _ = config::set_setting(&["ui", "opacity"], toml_edit::value(value as f64), cx);
                     }))
-                    .child(div().text_sm().text_color(muted).child("s'applique aux nouvelles fenêtres")),
+                    .child(div().text_sm().text_color(muted).child(t("s'applique aux nouvelles fenêtres"))),
             );
 
         let mut section = None;
         for (ix, row) in self.rows.iter().enumerate() {
             if section != Some(row.section) {
                 section = Some(row.section);
-                body = body.child(heading(row.section.title()));
+                body = body.child(heading(t(row.section.title())));
             }
             let value = row.picker.read(cx).value().map(hex).unwrap_or_default();
             body = body.child(
@@ -454,7 +455,7 @@ impl Render for ThemeCreator {
                     .py_1()
                     .border_b_1()
                     .border_color(border)
-                    .child(div().w(px(260.)).child(row.label))
+                    .child(div().w(px(260.)).child(t(row.label)))
                     // A thin frame: a swatch of the background's color would
                     // vanish into it.
                     .child(

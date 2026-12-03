@@ -5,6 +5,7 @@
 //! move the selection, right expands, left collapses or goes to the parent,
 //! enter opens.
 
+use crate::i18n::t;
 use std::{
     collections::{HashMap, HashSet},
     ops::Range,
@@ -502,11 +503,11 @@ impl BasePanel for ExplorerPanel {
 
 impl Panel for ExplorerPanel {
     fn tab_name(&self, _: &App) -> Option<SharedString> {
-        Some("Fichiers".into())
+        Some(t("Fichiers").into())
     }
 
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        "Fichiers"
+        t("Fichiers")
     }
 
     fn inner_padding(&self, _: &App) -> bool {

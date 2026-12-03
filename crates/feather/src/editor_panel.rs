@@ -4,6 +4,7 @@
 //! second after the last keystroke (like VSCode's `files.autoSave:
 //! afterDelay`); settings.toml will make that configurable.
 
+use crate::i18n::{t, tf};
 use std::{
     cell::Cell,
     path::{Path, PathBuf},
@@ -306,7 +307,7 @@ impl EditorPanel {
                 .as_ref()
                 .and_then(|p| p.file_name())
                 .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| "sans titre".into());
+                .unwrap_or_else(|| t("sans titre").into());
             let changes = cx.subscribe(&state, |this: &mut Self, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.changed(cx);
@@ -438,9 +439,9 @@ impl EditorPanel {
     pub fn indent_label(&self, cx: &App) -> String {
         let indent = cx.global::<Settings>().indent(self.language);
         if indent.hard_tabs {
-            format!("Tabulations : {}", indent.tab_size)
+            tf("Tabulations : {}", &[&indent.tab_size.to_string()])
         } else {
-            format!("Espaces : {}", indent.tab_size)
+            tf("Espaces : {}", &[&indent.tab_size.to_string()])
         }
     }
 
@@ -455,7 +456,7 @@ impl EditorPanel {
             "make" => "Makefile",
             "markdown" => "Markdown",
             "toml" => "TOML",
-            _ => "Texte",
+            _ => t("Texte"),
         }
     }
 
@@ -925,10 +926,10 @@ impl Render for EditorPanel {
                 this.child(
                     div().absolute().top_1().right_4().child(
                         Button::new("markdown-preview")
-                            .label("Aperçu")
+                            .label(t("Aperçu"))
                             .small()
                             .ghost()
-                            .tooltip("Aperçu du Markdown, à côté (ctrl-shift-v)")
+                            .tooltip(t("Aperçu du Markdown, à côté (ctrl-shift-v)"))
                             .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::workspace::MarkdownPreview), cx)),
                     ),
                 )

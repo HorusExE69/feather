@@ -3,6 +3,7 @@
 //! they come. `+` / `−` zoom. The text can be selected with the mouse
 //! (across pages), copied with ctrl-c or the Copy button; ctrl-a selects all.
 
+use crate::i18n::{t, tf};
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
 
 use futures::StreamExt as _;
@@ -192,7 +193,7 @@ fn render_all(path: &std::path::Path, out: &futures::channel::mpsc::UnboundedSen
     let pdf = match Pdf::new(bytes) {
         Ok(pdf) => pdf,
         Err(e) => {
-            let _ = out.unbounded_send(Rendered::Error(format!("PDF illisible ({e:?})")));
+            let _ = out.unbounded_send(Rendered::Error(tf("PDF illisible ({})", &[&format!("{e:?}")])));
             return;
         }
     };
@@ -248,9 +249,9 @@ impl Render for PdfView {
         let highlight = if selection.l < 0.75 { Hsla { a: 0.4, ..selection } } else { hsla(0.58, 0.9, 0.5, 0.35) };
         let status = match (&self.error, self.total) {
             (Some(e), _) => e.clone(),
-            (None, None) => "Lecture…".into(),
-            (None, Some(n)) if self.pages.len() < n => format!("{} / {n} pages…", self.pages.len()),
-            (None, Some(n)) => format!("{n} page(s)"),
+            (None, None) => t("Lecture…").into(),
+            (None, Some(n)) if self.pages.len() < n => tf("{} / {} pages…", &[&self.pages.len().to_string(), &n.to_string()]),
+            (None, Some(n)) => tf("{} page(s)", &[&n.to_string()]),
         };
         let has_selection = self.ordered().is_some_and(|(a, b)| a != b);
         let toolbar = div()
@@ -264,7 +265,7 @@ impl Render for PdfView {
             .child(div().text_sm().text_color(muted).child(status))
             .child(div().flex_1())
             .when(has_selection, |bar| {
-                bar.child(Button::new("pdf-copy").label("Copier").small().ghost().on_click(cx.listener(
+                bar.child(Button::new("pdf-copy").label(t("Copier")).small().ghost().on_click(cx.listener(
                     |this, _: &ClickEvent, _, cx| this.copy(cx),
                 )))
             })
