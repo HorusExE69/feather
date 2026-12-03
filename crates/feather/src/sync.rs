@@ -151,7 +151,7 @@ pub fn sync(dir: &Path, repo: &str, backups: &Path) -> Result<Outcome, String> {
     let upstream = git(dir, &["rev-parse", "@{u}"])?;
     let received = git(dir, &["merge-base", "--is-ancestor", &upstream, "HEAD"]).is_err();
     if received {
-        if let Err(e) = git(dir, &["rebase", "@{u}"]) {
+        if let Err(e) = git_as_someone(dir, &["rebase", "@{u}"]) {
             let _ = git(dir, &["rebase", "--abort"]);
             // Leave the local commit undone, so that the files stay as the
             // user wrote them and the next sync tries again.
@@ -246,15 +246,24 @@ fn commit_all(dir: &Path) -> Result<bool, String> {
         return Ok(false);
     }
     let message = format!("Feather : config de {}", machine_name());
-    // The user's git name when there is one, else Feather's.
-    let identity = git(dir, &["config", "user.email"]).is_ok_and(|e| !e.is_empty());
-    let mut args = Vec::new();
-    if !identity {
-        args.extend(["-c", "user.name=Feather", "-c", "user.email=feather@localhost"]);
-    }
-    args.extend(["commit", "-q", "-m", &message]);
-    git(dir, &args)?;
+    git_as_someone(dir, &["commit", "-q", "-m", &message])?;
     Ok(true)
+}
+
+/// Runs a git command that writes commits (commit, rebase) as the user's git
+/// name when there is one, else as Feather: a machine where git was never set
+/// up must still sync.
+fn git_as_someone(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let known = |key| git(dir, &["config", key]).is_ok_and(|v| !v.is_empty());
+    let mut all = Vec::new();
+    if !known("user.name") {
+        all.extend(["-c", "user.name=Feather"]);
+    }
+    if !known("user.email") {
+        all.extend(["-c", "user.email=feather@localhost"]);
+    }
+    all.extend(args);
+    git(dir, &all)
 }
 
 pub fn machine_name() -> String {
