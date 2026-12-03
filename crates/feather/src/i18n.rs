@@ -351,6 +351,11 @@ const EN: &[(&str, &str)] = &[
     ("Toujours", "Always"),
     ("Espaces et tabulations visibles", "Visible spaces and tabs"),
     ("Un point pour chaque espace, ⇥ pour chaque tabulation.", "A dot for each space, ⇥ for each tab."),
+    // Snippets.
+    ("Préfixe du nouveau snippet (la sélection devient son contenu)", "Prefix of the new snippet (the selection becomes its body)"),
+    ("Créer le snippet « {} »", "Create the snippet “{}”"),
+    ("Snippet « {} » créé : tape-le puis Tab, ou prends-le dans l'autocomplétion", "Snippet “{}” created: type it then Tab, or pick it from the completion menu"),
+    ("Créer un snippet (depuis la sélection)…", "Create a snippet (from the selection)…"),
 ];
 
 #[cfg(test)]

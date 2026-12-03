@@ -497,3 +497,52 @@
                  if matches!(c, ' ' | '\t') {
                      let is_tab = c == '\t';
                      let start_x = wrapped_line.x_for_index(relative_offset);
+--- a/src/input/base/state.rs
++++ b/src/input/base/state.rs
+@@ -609,6 +609,10 @@ pub struct InputBaseState<M: InputModeKind> {
+ 
+     /// A flag to indicate if we are currently inserting a completion item.
+     pub(super) completion_inserting: bool,
++    /// Feather: told of each completion item inserted, with the byte range
++    /// its text now takes.
++    pub(crate) completion_inserted:
++        Option<Rc<dyn Fn(&lsp_types::CompletionItem, std::ops::Range<usize>, &mut Window, &mut App)>>,
+     pub(super) overlay_action_handler: Option<
+         Rc<
+             dyn Fn(
+@@ -1098,6 +1102,7 @@ impl<M: InputModeKind> InputBaseState<M> {
+             enable_context_menu: true,
+             completion_inserting: false,
+             overlay_action_handler: None,
++            completion_inserted: None,
+             silent_replace_text: false,
+             emit_events: true,
+             _subscriptions,
+--- a/src/input/editor/lsp/overlay.rs
++++ b/src/input/editor/lsp/overlay.rs
+@@ -190,10 +190,25 @@ impl InputBaseState<EditorMode> {
+             range = range.end..range.end;
+         }
+         self.completion_inserting = true;
++        let start = range.start;
+         let range = self.range_to_utf16(&range);
+         self.replace_text_in_range_silent(Some(range), &new_text, window, cx);
+         self.completion_inserting = false;
+         self.focus(window, cx);
++        // Feather: after the insertion (the hook defers what edits again).
++        if let Some(hook) = self.completion_inserted.clone() {
++            hook(item, start..start + new_text.len(), window, cx);
++        }
++    }
++
++    /// Feather: `hook` hears of every completion item inserted, with the
++    /// byte range its text takes (Feather unfolds a snippet there). It runs
++    /// while this state is being updated: it must defer its own edits.
++    pub fn on_completion_inserted(
++        &mut self,
++        hook: impl Fn(&CompletionItem, Range<usize>, &mut Window, &mut App) + 'static,
++    ) {
++        self.completion_inserted = Some(Rc::new(hook));
+     }
+ 
+     #[doc(hidden)]

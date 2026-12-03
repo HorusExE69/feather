@@ -190,10 +190,25 @@ impl InputBaseState<EditorMode> {
             range = range.end..range.end;
         }
         self.completion_inserting = true;
+        let start = range.start;
         let range = self.range_to_utf16(&range);
         self.replace_text_in_range_silent(Some(range), &new_text, window, cx);
         self.completion_inserting = false;
         self.focus(window, cx);
+        // Feather: after the insertion (the hook defers what edits again).
+        if let Some(hook) = self.completion_inserted.clone() {
+            hook(item, start..start + new_text.len(), window, cx);
+        }
+    }
+
+    /// Feather: `hook` hears of every completion item inserted, with the
+    /// byte range its text takes (Feather unfolds a snippet there). It runs
+    /// while this state is being updated: it must defer its own edits.
+    pub fn on_completion_inserted(
+        &mut self,
+        hook: impl Fn(&CompletionItem, Range<usize>, &mut Window, &mut App) + 'static,
+    ) {
+        self.completion_inserted = Some(Rc::new(hook));
     }
 
     #[doc(hidden)]

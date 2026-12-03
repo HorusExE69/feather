@@ -609,6 +609,10 @@ pub struct InputBaseState<M: InputModeKind> {
 
     /// A flag to indicate if we are currently inserting a completion item.
     pub(super) completion_inserting: bool,
+    /// Feather: told of each completion item inserted, with the byte range
+    /// its text now takes.
+    pub(crate) completion_inserted:
+        Option<Rc<dyn Fn(&lsp_types::CompletionItem, std::ops::Range<usize>, &mut Window, &mut App)>>,
     pub(super) overlay_action_handler: Option<
         Rc<
             dyn Fn(
@@ -1098,6 +1102,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             enable_context_menu: true,
             completion_inserting: false,
             overlay_action_handler: None,
+            completion_inserted: None,
             silent_replace_text: false,
             emit_events: true,
             _subscriptions,

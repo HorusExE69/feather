@@ -182,7 +182,9 @@ pub fn attach(
     let provider = Rc::new(Provider { server: server.downgrade(), uri: key, triggers: spec.triggers });
     state.update(cx, |state, _| {
         let lsp = state.lsp_mut();
-        lsp.completion_provider = Some(provider.clone());
+        // The snippets stay in the menu, beside the server's proposals.
+        lsp.completion_provider =
+            Some(Rc::new(crate::snippets::SnippetProvider { inner: Some(provider.clone()), language: language.to_string() }));
         lsp.hover_provider = Some(provider.clone());
         lsp.definition_provider = Some(provider);
         lsp.show_document = Some(show_document);
@@ -730,7 +732,7 @@ impl DefinitionProvider for Provider {
 
 /// The name being typed before the cursor (letters, digits, `_`), as a
 /// range in characters: `t` in `self.t`, not `self.t`.
-fn name_before(text: &Rope, offset: usize) -> lsp_types::Range {
+pub(crate) fn name_before(text: &Rope, offset: usize) -> lsp_types::Range {
     let end = text.offset_to_position(offset);
     let line: Vec<char> = text.slice_line(end.line as usize).to_string().chars().collect();
     let mut start = (end.character as usize).min(line.len());

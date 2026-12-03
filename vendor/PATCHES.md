@@ -80,8 +80,16 @@ text size instead of half.
 **Why:** Feather's `[editor] whitespace = "selection"` (like VSCode's
 default): gpui-kit only had all or nothing.
 
-**The diff:** `vendor/gpui-base.patch` (all eight changes; the eighth is
-appended after the others, for the same files).
+**Ninth change (3 December 2026):** a hook told of each completion item
+inserted: the field `completion_inserted` in `state.rs`,
+`on_completion_inserted` and its call at the end of `insert_completion`
+(`editor/lsp/overlay.rs`), with the byte range the item's text took.
+
+**Why:** Feather puts its snippets in the completion menu; taking one must
+unfold it (fields that Tab walks), which an LSP text edit cannot say.
+
+**The diff:** `vendor/gpui-base.patch` (all nine changes; the eighth and
+ninth are appended after the others, for the same files).
 
 **When updating gpui-kit:** copy the matching `gpui-base` from the cargo
 registry (`$CARGO_HOME/registry/src/*/gpui-base-<version>`) over

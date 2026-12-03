@@ -83,6 +83,7 @@ actions!(
         ToggleZen,
         SyncConfig,
         InsertSnippet,
+        CreateSnippet,
         OpenThemeCreator,
         /// ctrl-shift-v in a Markdown file: its preview beside it.
         MarkdownPreview,
@@ -171,6 +172,8 @@ enum Question {
     OpenPath,
     /// A snippet of the current file's language, at the cursor.
     Snippet,
+    /// The prefix of a new snippet (the selection is its body).
+    NewSnippet,
 }
 
 /// Opens a folder in its window (main's open_request): the welcome
@@ -1368,6 +1371,11 @@ impl Workspace {
                 Some(t("Créer le preset « {} »")),
             ),
             Question::OpenPreset => (t("Ouvrir un preset"), presets, None),
+            Question::NewSnippet => (
+                t("Préfixe du nouveau snippet (la sélection devient son contenu)"),
+                Vec::new(),
+                Some(t("Créer le snippet « {} »")),
+            ),
             Question::InstallServer => (
                 t("Installer (ou mettre à jour) un serveur de langage"),
                 lsp::servers::SERVERS.iter().map(|s| s.name.to_string()).collect(),
@@ -1961,6 +1969,7 @@ impl Workspace {
             c(t("Mode zen (le code seul)"), Box::new(ToggleZen)),
             c(t("Synchroniser la config maintenant"), Box::new(SyncConfig)),
             c(t("Insérer un snippet…"), Box::new(InsertSnippet)),
+            c(t("Créer un snippet (depuis la sélection)…"), Box::new(CreateSnippet)),
             c(t("Créer un thème (créateur de thème)"), Box::new(OpenThemeCreator)),
             c(t("Aperçu Markdown"), Box::new(MarkdownPreview)),
             c(t("Ouvrir un fichier…"), Box::new(crate::welcome::OpenFileDialog)),
@@ -2044,6 +2053,21 @@ impl Workspace {
                             let at = editor.read(cx).cursor_offset(cx);
                             editor.update(cx, |e, cx| e.insert_snippet(at, &snippet.body, window, cx));
                             editor.focus_handle(cx).focus(window, cx);
+                        }
+                    }
+                }
+                Some(Question::NewSnippet) => {
+                    let prefix = answer.trim();
+                    let editor = self.active_editor.clone().filter(|e| self.is_in_dock(e, cx));
+                    if let (Some(dir), Some(editor), false) = (config::loaded_dir(cx), editor, prefix.is_empty()) {
+                        let (language, selected) = (editor.read(cx).language(), editor.read(cx).selected_text(cx));
+                        let body = if selected.is_empty() { "$0".to_string() } else { selected.replace('$', "\\$") + "$0" };
+                        match crate::snippets::create(&dir, language, prefix, &body) {
+                            Ok(path) => {
+                                self.show_notice(tf("Snippet « {} » créé : tape-le puis Tab, ou prends-le dans l'autocomplétion", &[prefix]), cx);
+                                self.open_file(path, window, cx);
+                            }
+                            Err(e) => self.show_notice(e, cx),
                         }
                     }
                 }
@@ -2184,6 +2208,7 @@ impl Render for Workspace {
                 this.open_path(action.path.clone(), window, cx)
             }))
             .on_action(cx.listener(|this, _: &InsertSnippet, window, cx| this.ask(Question::Snippet, window, cx)))
+            .on_action(cx.listener(|this, _: &CreateSnippet, window, cx| this.ask(Question::NewSnippet, window, cx)))
             .on_action(cx.listener(|_, _: &SyncConfig, _, cx| {
                 cx.default_global::<crate::sync::Requested>().0 = true;
             }))
@@ -3363,6 +3388,38 @@ while True:
             lsp_types::CompletionResponse::List(list) => list.items.into_iter().map(|i| i.label).collect(),
         };
         assert_eq!(labels, ["ft_strlen", "ft_strdup"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn snippets_are_in_the_completion_menu_and_unfold_when_taken(cx: &mut TestAppContext) {
+        let dir = project("snippet-menu");
+        std::fs::write(dir.join("src/main.c"), "ma").unwrap();
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("src/main.c"), window, cx)));
+        let editor = cx.update(|_, cx| workspace.read(cx).editor_of_path(&dir.join("src/main.c"), cx).unwrap());
+        let state = cx.update(|_, cx| editor.read(cx).state.clone());
+        let provider = cx.update(|_, cx| state.read(cx).lsp().completion_provider.clone()).expect("snippets without a server");
+        let answer = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let slot = answer.clone();
+        cx.update(|window, cx| {
+            let text = state.read(cx).text().clone();
+            let context = lsp_types::CompletionContext { trigger_kind: lsp_types::CompletionTriggerKind::INVOKED, trigger_character: None };
+            let task = provider.completions(&text, 2, context, window, cx);
+            cx.spawn(async move |_| *slot.borrow_mut() = Some(task.await)).detach();
+        });
+        wait_until(cx, |_| answer.borrow().is_some());
+        let items = match answer.borrow_mut().take().unwrap().unwrap() {
+            lsp_types::CompletionResponse::Array(items) => items,
+            lsp_types::CompletionResponse::List(list) => list.items,
+        };
+        let labels: Vec<_> = items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels, ["main", "mainv"], "the C snippets starting with ma");
+        // Taken from the menu: the whole function, the cursor inside.
+        cx.update(|window, cx| state.update(cx, |s, cx| s.insert_completion(&items[0], 0..2, window, cx)));
+        cx.run_until_parked();
+        let text = cx.update(|_, cx| state.read(cx).value().to_string());
+        assert!(text.starts_with("int\tmain(int argc, char **argv)\n{"), "{text:?}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

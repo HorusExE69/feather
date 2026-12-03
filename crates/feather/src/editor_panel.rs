@@ -325,6 +325,20 @@ impl EditorPanel {
             });
             let (show, in_selection) = whitespace_marks(cx);
             state.update(cx, |s, cx| s.set_whitespace_marks(show, in_selection, cx));
+            // Snippets in the completion menu (a language server joins them
+            // later); taking one unfolds it here.
+            let this: WeakEntity<Self> = cx.weak_entity();
+            state.update(cx, |s, _| {
+                s.lsp_mut().completion_provider =
+                    Some(Rc::new(crate::snippets::SnippetProvider { inner: None, language: language.to_string() }));
+                s.on_completion_inserted(move |item, range, window, cx| {
+                    let Some(prefix) = crate::snippets::snippet_of_item(item) else { return };
+                    let this = this.clone();
+                    window.defer(cx, move |window, cx| {
+                        this.update(cx, |e, cx| e.unfold_snippet(&prefix, range, window, cx)).ok();
+                    });
+                });
+            });
             if language == "python" {
                 state.update(cx, |s, cx| s.set_style_filter(Some(Rc::new(python_string_prefixes)), cx));
             } else if matches!(language, "c" | "cpp") {
@@ -442,6 +456,24 @@ impl EditorPanel {
             s.set_selected_range(stops[0].clone(), cx);
         });
         self.snippet = (stops.len() > 1).then(|| crate::snippets::Session { stops, current: 0, length });
+    }
+
+    /// The snippet `prefix`, unfolded over `range` (its prefix, just taken
+    /// from the completion menu).
+    fn unfold_snippet(&mut self, prefix: &str, range: std::ops::Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        let (snippets, _) = crate::snippets::for_language(crate::config::loaded_dir(cx).as_deref(), self.language);
+        let Some(snippet) = snippets.into_iter().find(|s| s.prefix == prefix) else { return };
+        let text = self.state.read(cx).value();
+        if text.get(range.clone()) != Some(prefix) {
+            return;
+        }
+        self.insert_snippet(range, &snippet.body, window, cx);
+    }
+
+    /// The selected text (a snippet to create from it).
+    pub fn selected_text(&self, cx: &App) -> String {
+        let state = self.state.read(cx);
+        state.value().get(state.selected_range()).unwrap_or_default().to_string()
     }
 
     /// The cursor, as a byte offset (where the palette's snippet goes).

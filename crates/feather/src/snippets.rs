@@ -255,6 +255,106 @@ impl Session {
     }
 }
 
+
+/// The completion menu's snippets: those whose prefix starts with the name
+/// being typed, beside the language server's proposals (`inner`), or alone
+/// where there is no server. Taking one unfolds it (see
+/// [`snippet_of_item`]), fields and all, as its prefix and Tab do.
+pub struct SnippetProvider {
+    pub inner: Option<std::rc::Rc<dyn gpui_kit::component::input::CompletionProvider>>,
+    pub language: String,
+}
+
+/// The snippet prefix a completion item stands for, when it is one of ours.
+pub fn snippet_of_item(item: &lsp_types::CompletionItem) -> Option<String> {
+    item.data.as_ref()?.get("feather_snippet")?.as_str().map(String::from)
+}
+
+impl gpui_kit::component::input::CompletionProvider for SnippetProvider {
+    fn completions(
+        &self,
+        text: &gpui_kit::component::input::Rope,
+        offset: usize,
+        trigger: lsp_types::CompletionContext,
+        window: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::App,
+    ) -> gpui_kit::Task<anyhow::Result<lsp_types::CompletionResponse>> {
+        use gpui_kit::component::input::RopeExt as _;
+        use lsp_types::{CompletionItem, CompletionItemKind, CompletionResponse, CompletionTextEdit, TextEdit};
+        let word = crate::lsp::name_before(text, offset);
+        let typed = {
+            let line = text.slice_line(word.start.line as usize).to_string();
+            line.chars().skip(word.start.character as usize).take((word.end.character - word.start.character) as usize).collect::<String>()
+        };
+        let ours: Vec<CompletionItem> = if typed.is_empty() {
+            Vec::new()
+        } else {
+            for_language(crate::config::loaded_dir(cx).as_deref(), &self.language)
+                .0
+                .into_iter()
+                .filter(|s| s.prefix.starts_with(&typed))
+                .map(|s| CompletionItem {
+                    label: s.prefix.clone(),
+                    kind: Some(CompletionItemKind::SNIPPET),
+                    detail: Some(if s.description.is_empty() { "snippet".into() } else { format!("snippet · {}", s.description) }),
+                    filter_text: Some(s.prefix.clone()),
+                    text_edit: Some(CompletionTextEdit::Edit(TextEdit { range: word, new_text: s.prefix.clone() })),
+                    data: Some(serde_json::json!({ "feather_snippet": s.prefix })),
+                    ..Default::default()
+                })
+                .collect()
+        };
+        let Some(inner) = &self.inner else {
+            return gpui_kit::Task::ready(Ok(CompletionResponse::Array(ours)));
+        };
+        let theirs = inner.completions(text, offset, trigger, window, cx);
+        cx.spawn(async move |_| {
+            Ok(match theirs.await? {
+                CompletionResponse::Array(mut items) => {
+                    items.extend(ours);
+                    CompletionResponse::Array(items)
+                }
+                CompletionResponse::List(mut list) => {
+                    list.items.extend(ours);
+                    CompletionResponse::List(list)
+                }
+            })
+        })
+    }
+
+    fn is_completion_trigger(&self, offset: usize, new_text: &str, cx: &mut gpui_kit::App) -> bool {
+        match &self.inner {
+            Some(inner) => inner.is_completion_trigger(offset, new_text, cx),
+            None => new_text.chars().last().is_some_and(|c| c.is_alphanumeric() || c == '_'),
+        }
+    }
+}
+
+/// Adds a snippet to the user's `snippets/<language>.toml` (made if needed)
+/// and gives the file back, to finish it there. The body goes in a literal
+/// string (three single quotes): its backslashes stay as written.
+pub fn create(dir: &Path, language: &str, prefix: &str, body: &str) -> Result<std::path::PathBuf, String> {
+    let folder = dir.join("snippets");
+    let path = folder.join(format!("{language}.toml"));
+    let mut text = std::fs::read_to_string(&path).unwrap_or_else(|_| {
+        format!(
+            "# Tes snippets {language} : le préfixe puis Tab les déplie (ou choisis-les dans l'autocomplétion).\n\
+             # $1, ${{1:défaut}} : les champs que Tab parcourt ; $0 : le curseur à la fin ; \\$ : un dollar.\n"
+        )
+    });
+    let key: String = prefix.chars().map(|c| if c.is_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
+    let quoted = |s: &str| format!("{s:?}");
+    let body = if body.contains("'''") { quoted(body) } else { format!("'''\n{body}'''") };
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(&format!("\n[{}]\nprefix = {}\ndescription = \"\"\nbody = {body}\n", quoted(&key), quoted(prefix)));
+    toml::from_str::<std::collections::BTreeMap<String, Snippet>>(&text).map_err(|e| format!("snippets/{language}.toml : {e}"))?;
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -263,6 +363,21 @@ mod tests {
 
     fn at<'a>(indent: &'a str, unit: &'a str) -> Context<'a> {
         Context { indent, unit, file: Some(Path::new("/x/ft_strlen.h")) }
+    }
+
+    #[test]
+    fn a_created_snippet_is_found_and_keeps_its_backslashes() {
+        let dir = std::env::temp_dir().join(format!("feather-test-snippet-create-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = super::create(&dir, "c", "pf", "printf(\"${1:%d}\\n\", $0);").unwrap();
+        super::create(&dir, "c", "w", "write(1, \"$1\", ${2:1});").unwrap();
+        assert!(path.ends_with("snippets/c.toml"));
+        let (all, error) = for_language(Some(&dir), "c");
+        assert_eq!(error, None);
+        let pf = all.iter().find(|s| s.prefix == "pf").unwrap();
+        assert_eq!(pf.body, "printf(\"${1:%d}\\n\", $0);");
+        assert!(all.iter().any(|s| s.prefix == "w"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
