@@ -592,6 +592,8 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) caret_target: Option<Bounds<Pixels>>,
     /// Feather: where the caret was last painted (window coordinates).
     pub(super) painted_caret: Option<Bounds<Pixels>>,
+    /// Feather: reworks the highlighter's style runs (see `StyleFilter`).
+    pub(super) style_filter: Option<crate::input::StyleFilter>,
 
     context_menu_handler: Option<
         Rc<dyn Fn(NativeMenu, InputContextMenuCapabilities, Point<Pixels>, &mut Window, &mut App)>,
@@ -1086,6 +1088,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             caret_glide: Default::default(),
             caret_target: None,
             painted_caret: None,
+            style_filter: None,
             context_menu_handler: None,
             pending_context_menu: None,
             context_menu_offset: None,
@@ -1167,6 +1170,13 @@ impl<M: InputModeKind> InputBaseState<M> {
     ) {
         self.mode.set_highlighter_factory(factory);
         self._pending_update = true;
+        self.token_layout_cache = None;
+        cx.notify();
+    }
+
+    /// Feather: reworks the highlighter's style runs before they are drawn.
+    pub fn set_style_filter(&mut self, filter: Option<crate::input::StyleFilter>, cx: &mut Context<Self>) {
+        self.style_filter = filter;
         self.token_layout_cache = None;
         cx.notify();
     }

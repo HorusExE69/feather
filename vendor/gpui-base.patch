@@ -309,3 +309,69 @@
      }
  }
  
+--- a/src/input/base/state.rs
++++ b/src/input/base/state.rs
+@@ -592,6 +592,8 @@
+     pub(super) caret_target: Option<Bounds<Pixels>>,
+     /// Feather: where the caret was last painted (window coordinates).
+     pub(super) painted_caret: Option<Bounds<Pixels>>,
++    /// Feather: reworks the highlighter's style runs (see `StyleFilter`).
++    pub(super) style_filter: Option<crate::input::StyleFilter>,
+ 
+     context_menu_handler: Option<
+         Rc<dyn Fn(NativeMenu, InputContextMenuCapabilities, Point<Pixels>, &mut Window, &mut App)>,
+@@ -1086,6 +1088,7 @@
+             caret_glide: Default::default(),
+             caret_target: None,
+             painted_caret: None,
++            style_filter: None,
+             context_menu_handler: None,
+             pending_context_menu: None,
+             context_menu_offset: None,
+@@ -1170,6 +1173,13 @@
+         self.token_layout_cache = None;
+         cx.notify();
+     }
++
++    /// Feather: reworks the highlighter's style runs before they are drawn.
++    pub fn set_style_filter(&mut self, filter: Option<crate::input::StyleFilter>, cx: &mut Context<Self>) {
++        self.style_filter = filter;
++        self.token_layout_cache = None;
++        cx.notify();
++    }
+ 
+     /// Install a default adapter without replacing an application-provided one.
+     pub fn ensure_highlighter_factory(&mut self, factory: InputHighlighterFactory) {
+--- a/src/input/base/element.rs
++++ b/src/input/base/element.rs
+@@ -3034,10 +3034,14 @@
+                 let range_styles = if skip {
+                     vec![(byte_start..byte_end, HighlightStyle::default())]
+                 } else {
+-                    highlighter.styles(
++                    let runs = highlighter.styles(
+                         &(byte_start..byte_end),
+                         state.editor_style.highlight_styles.as_ref(),
+-                    )
++                    );
++                    match &state.style_filter {
++                        Some(filter) => filter(text, runs, state.editor_style.highlight_styles.as_ref()),
++                        None => runs,
++                    }
+                 };
+ 
+                 group_ranges.push(byte_start..byte_end);
+--- a/src/input/editor/highlighting.rs
++++ b/src/input/editor/highlighting.rs
+@@ -74,6 +74,11 @@
+ }
+ 
+ pub type InputHighlighterFactory = Rc<dyn Fn(&str) -> Option<Box<dyn InputHighlighter>>>;
++/// Feather: reworks the highlighter's style runs before they are drawn
++/// (the text, the runs of one range, the theme's styles by name).
++pub type StyleFilter = Rc<
++    dyn Fn(&ropey::Rope, Vec<(Range<usize>, HighlightStyle)>, &dyn HighlightStyleResolver) -> Vec<(Range<usize>, HighlightStyle)>,
++>;
+ pub type SharedHighlightStyleResolver = Arc<dyn HighlightStyleResolver>;
+ pub type FoldIconRenderer = Rc<dyn Fn(usize, bool) -> AnyElement>;
+ pub type FoldPlaceholderRenderer = Rc<dyn Fn(usize) -> AnyElement>;

@@ -74,6 +74,11 @@ pub trait InputHighlighter {
 }
 
 pub type InputHighlighterFactory = Rc<dyn Fn(&str) -> Option<Box<dyn InputHighlighter>>>;
+/// Feather: reworks the highlighter's style runs before they are drawn
+/// (the text, the runs of one range, the theme's styles by name).
+pub type StyleFilter = Rc<
+    dyn Fn(&ropey::Rope, Vec<(Range<usize>, HighlightStyle)>, &dyn HighlightStyleResolver) -> Vec<(Range<usize>, HighlightStyle)>,
+>;
 pub type SharedHighlightStyleResolver = Arc<dyn HighlightStyleResolver>;
 pub type FoldIconRenderer = Rc<dyn Fn(usize, bool) -> AnyElement>;
 pub type FoldPlaceholderRenderer = Rc<dyn Fn(usize) -> AnyElement>;

@@ -3034,10 +3034,14 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 let range_styles = if skip {
                     vec![(byte_start..byte_end, HighlightStyle::default())]
                 } else {
-                    highlighter.styles(
+                    let runs = highlighter.styles(
                         &(byte_start..byte_end),
                         state.editor_style.highlight_styles.as_ref(),
-                    )
+                    );
+                    match &state.style_filter {
+                        Some(filter) => filter(text, runs, state.editor_style.highlight_styles.as_ref()),
+                        None => runs,
+                    }
                 };
 
                 group_ranges.push(byte_start..byte_end);

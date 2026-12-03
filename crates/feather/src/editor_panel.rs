@@ -89,8 +89,9 @@ pub fn init(cx: &mut App) {
     ]);
 }
 
-/// Space between the fold arrows and the code; the separator starts it.
-const GUTTER_GAP: Pixels = px(8.);
+/// Space between the fold arrows and the code. No line between the gutter and the code, like VSCode and Zed: a line a
+/// few pixels before the text hid where the line really starts.
+const GUTTER_GAP: Pixels = px(6.);
 
 pub struct EditorPanel {
     pub state: Entity<EditorState>,
@@ -116,6 +117,37 @@ pub struct EditorPanel {
     welcome: Option<(bool, Vec<PathBuf>)>,
     /// A snippet being filled: Tab goes to its next field.
     snippet: Option<crate::snippets::Session>,
+}
+
+/// Python's string prefixes (`f` of f"…", `r`, `b`, `rb`…): tree-sitter
+/// reads `f"` as one token, colored as the string. The letters take the
+/// keywords' color, like VSCode's storage type; the quote stays a string.
+fn python_string_prefixes(
+    text: &gpui_kit::component::input::Rope,
+    runs: Vec<(std::ops::Range<usize>, HighlightStyle)>,
+    styles: &dyn gpui_kit::component::input::HighlightStyleResolver,
+) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
+    let (Some(string), Some(keyword)) = (styles.style("string"), styles.style("keyword")) else { return runs };
+    let mut out = Vec::with_capacity(runs.len());
+    for (range, style) in runs {
+        let head = if style.color.is_some() && style.color == string.color { string_prefix_len(text, &range) } else { 0 };
+        if head == 0 {
+            out.push((range, style));
+            continue;
+        }
+        out.push((range.start..range.start + head, HighlightStyle { color: keyword.color, ..style }));
+        out.push((range.start + head..range.end, style));
+    }
+    out
+}
+
+/// How many prefix letters start this string run (0 when none).
+fn string_prefix_len(text: &gpui_kit::component::input::Rope, range: &std::ops::Range<usize>) -> usize {
+    let end = (range.start + 3).min(range.end).min(text.len());
+    let head = text.slice(range.start..end).to_string();
+    let letters = head.chars().take_while(|c| matches!(c, 'f' | 'F' | 'r' | 'R' | 'b' | 'B' | 'u' | 'U' | 't' | 'T')).count();
+    let quote = head[letters..].starts_with('"') || head[letters..].starts_with('\'');
+    if (1..=2).contains(&letters) && quote { letters } else { 0 }
 }
 
 /// Tree-sitter language for a file.
@@ -157,6 +189,9 @@ impl EditorPanel {
                     .soft_wrap(false)
                     .default_value(text)
             });
+            if language == "python" {
+                state.update(cx, |s, cx| s.set_style_filter(Some(Rc::new(python_string_prefixes)), cx));
+            }
             if path.is_some() {
                 perf::file_opened(started.elapsed(), lines);
             }
@@ -690,8 +725,8 @@ impl Focusable for EditorPanel {
 
 impl Render for EditorPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The separator: a 1 px line drawn over the editor, right after the
-        // fold arrows. From this panel's left edge the gutter is
+        // Where the gutter ends (the error arrows sit against it; no line is
+        // drawn there any more). From this panel's left edge the gutter is
         // [inset][numbers][fold arrows][gap][code], where the inset is how far
         // the editor's text area sits from the panel. All of it is only known
         // after a first layout.
@@ -705,7 +740,6 @@ impl Render for EditorPanel {
         if separator_x.is_none() {
             window.request_animation_frame();
         }
-        let border = cx.theme().border;
         let left_edge = self.left_edge.clone();
         let arrows = separator_x.map(|x| self.render_arrows(x, cx)).unwrap_or_default();
         div()
@@ -778,9 +812,6 @@ impl Render for EditorPanel {
                     .h(relative(1.))
                     .gutter_style(GutterStyle::default().with_gap(GUTTER_GAP)),
             )
-            .children(separator_x.map(|x| {
-                div().absolute().top_0().bottom_0().left(x).w(px(1.)).bg(border)
-            }))
             .children(arrows)
             .when_some(self.welcome.as_ref().filter(|_| self.is_blank(cx)), |this, (project, recent)| {
                 this.child(crate::welcome::render(*project, recent, cx))
@@ -793,6 +824,16 @@ mod tests {
     use std::path::Path;
 
     use super::language_for;
+
+    #[test]
+    fn python_string_prefixes_are_found() {
+        use gpui_kit::component::input::Rope;
+        let text = Rope::from("f\"x\" rb'y' \"z\" fr");
+        assert_eq!(super::string_prefix_len(&text, &(0..4)), 1);
+        assert_eq!(super::string_prefix_len(&text, &(5..10)), 2);
+        assert_eq!(super::string_prefix_len(&text, &(11..14)), 0, "no prefix");
+        assert_eq!(super::string_prefix_len(&text, &(15..17)), 0, "letters without a quote");
+    }
 
     #[test]
     fn languages_follow_the_file_name() {

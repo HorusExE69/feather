@@ -59,7 +59,17 @@ Both use `crate::motion::TransitionState` and so stop under reduced motion.
 **Why:** gpui-kit has no caret or panel animation; the editor felt abrupt
 next to VSCode's smooth caret.
 
-**The diff:** `vendor/gpui-base.patch` (all six changes).
+**Seventh change (3 December 2026):** a style filter: `StyleFilter` in
+`src/input/editor/highlighting.rs`, `set_style_filter` and the field
+`style_filter` in `state.rs`, applied to the highlighter's runs in
+`highlight_lines` (`element.rs`).
+
+**Why:** tree-sitter reads Python's `f"` as one token, colored as the
+string; Feather's filter gives the prefix letters the keywords' color.
+gpui-component's highlighter is not vendored, so the runs are reworked
+after it.
+
+**The diff:** `vendor/gpui-base.patch` (all seven changes).
 
 **When updating gpui-kit:** copy the matching `gpui-base` from the cargo
 registry (`$CARGO_HOME/registry/src/*/gpui-base-<version>`) over

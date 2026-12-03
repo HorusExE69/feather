@@ -356,6 +356,10 @@ impl Workspace {
         if let Some(skin) = skin {
             // A close (x) button on every closable tab, like VSCode.
             skin.set_close_button_visible(true, cx);
+            // No show/hide buttons before the first tab: their border stood
+            // a few pixels from the panel's edge, two lines side by side.
+            // ctrl-`, ctrl-shift-e and ctrl-k z do it.
+            skin.set_toggle_button_visible(false, cx);
             // Thin tabs everywhere, even for a panel alone in its region,
             // instead of the large single-panel header.
             skin.set_panel_style(PanelStyle::TabBar, cx);
