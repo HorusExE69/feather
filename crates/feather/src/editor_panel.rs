@@ -470,6 +470,26 @@ impl EditorPanel {
         self.insert_snippet(range, &snippet.body, window, cx);
     }
 
+    /// Edits from a language server (a rename, a formatting): byte ranges of
+    /// the current text, applied as one change (one undo).
+    pub fn apply_edits(&mut self, edits: Vec<(std::ops::Range<usize>, String)>, window: &mut Window, cx: &mut Context<Self>) {
+        if edits.is_empty() {
+            return;
+        }
+        self.state.update(cx, |s, cx| s.replace_text_in_ranges(&edits, window, cx));
+    }
+
+    /// The name under the cursor (letters, digits, `_`) and where it starts.
+    pub fn name_at_cursor(&self, cx: &App) -> (String, usize) {
+        let state = self.state.read(cx);
+        let text = state.value().to_string();
+        let at = state.selected_range().start.min(text.len());
+        let is_name = |c: char| c.is_alphanumeric() || c == '_';
+        let start = text[..at].char_indices().rev().take_while(|(_, c)| is_name(*c)).last().map_or(at, |(i, _)| i);
+        let end = text[at..].char_indices().find(|(_, c)| !is_name(*c)).map_or(text.len(), |(i, _)| at + i);
+        (text[start..end].to_string(), start)
+    }
+
     /// The selected text (a snippet to create from it).
     pub fn selected_text(&self, cx: &App) -> String {
         let state = self.state.read(cx);

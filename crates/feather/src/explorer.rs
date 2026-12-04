@@ -22,7 +22,7 @@ use gpui_kit::{
     *,
 };
 
-actions!(explorer, [SelectPrevious, SelectNext, Expand, Collapse, Open]);
+actions!(explorer, [SelectPrevious, SelectNext, Expand, Collapse, Open, RemoveFromWorkspace]);
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([
@@ -31,6 +31,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("right", Expand, Some("Explorer")),
         KeyBinding::new("left", Collapse, Some("Explorer")),
         KeyBinding::new("enter", Open, Some("Explorer")),
+        KeyBinding::new("delete", RemoveFromWorkspace, Some("Explorer")),
     ]);
 }
 
@@ -38,6 +39,8 @@ pub fn init(cx: &mut App) {
 /// a single click (in preview mode, a tab replaced by the next preview).
 pub enum ExplorerEvent {
     OpenFile { path: PathBuf, preview: bool },
+    /// A root left the list (the session keeps the list).
+    RootsChanged,
 }
 
 struct Row {
@@ -297,6 +300,22 @@ impl ExplorerPanel {
     }
 
     /// One more folder, at the top level and open (feather --add).
+    /// The roots that can leave the list: all but the first (the project).
+    pub fn removable_roots(&self) -> Vec<PathBuf> {
+        self.roots.iter().skip(1).cloned().collect()
+    }
+
+    /// Takes `path` out of the list (nothing changes on disk). The project,
+    /// the first root, stays; alone again, it lists its content.
+    pub fn remove_root(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
+        let Some(ix) = self.roots.iter().position(|r| r == path).filter(|ix| *ix > 0) else { return false };
+        self.roots.remove(ix);
+        self.rebuild();
+        cx.emit(ExplorerEvent::RootsChanged);
+        cx.notify();
+        true
+    }
+
     pub fn add_root(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if self.roots.contains(&path) {
             return;
@@ -406,6 +425,7 @@ impl ExplorerPanel {
         let is_selected = ix == self.selected;
         let is_active = self.active_file.as_ref() == Some(&row.path);
         let expanded = row.is_dir && self.expanded.contains(&row.path);
+        let removable = row.depth == 0 && self.roots.iter().skip(1).any(|r| *r == row.path);
         let (muted, hover, active_bg, drop_line) =
             (theme.muted_foreground, theme.list_hover, theme.list_active, theme.primary);
         // Git, like VSCode: the name in the state's color, its letter at the
@@ -436,6 +456,7 @@ impl ExplorerPanel {
 
         div()
             .id(ix)
+            .group("explorer-row")
             .w_full()
             .h(px(ROW_HEIGHT))
             .pl(px(8. + row.depth as f32 * INDENT))
@@ -463,6 +484,27 @@ impl ExplorerPanel {
             .when_some(git, |d, (letter, color)| {
                 let mark = if row.is_dir { "•" } else { letter };
                 d.child(div().flex_none().pl_1().text_xs().text_color(color.opacity(0.9)).child(mark))
+            })
+            // An added root (feather --add): a × on hover takes it out of
+            // the list (Delete too). The file stays on disk.
+            .when(removable, |d| {
+                let path = row.path.clone();
+                d.child(
+                    div()
+                        .id(("remove-root", ix))
+                        .flex_none()
+                        .px_1()
+                        .rounded_sm()
+                        .text_color(muted)
+                        .opacity(0.)
+                        .group_hover("explorer-row", |s| s.opacity(1.))
+                        .hover(move |s| s.bg(hover))
+                        .child("×")
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.remove_root(&path, cx);
+                        })),
+                )
             })
             // Drag a row onto another of its folder: it goes just before.
             .on_drag(DraggedEntry { path: row.path.clone(), name: row.name.clone() }, |drag, _, _, cx| {
@@ -544,6 +586,11 @@ impl Render for ExplorerPanel {
             .on_action(cx.listener(Self::expand))
             .on_action(cx.listener(Self::collapse))
             .on_action(cx.listener(|this, _: &Open, _, cx| this.activate(this.selected, cx)))
+            .on_action(cx.listener(|this, _: &RemoveFromWorkspace, _, cx| {
+                if let Some(path) = this.rows.get(this.selected).filter(|r| r.depth == 0).map(|r| r.path.clone()) {
+                    this.remove_root(&path, cx);
+                }
+            }))
             .child(
                 uniform_list(
                     "explorer-rows",

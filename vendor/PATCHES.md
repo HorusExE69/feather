@@ -88,8 +88,15 @@ inserted: the field `completion_inserted` in `state.rs`,
 **Why:** Feather puts its snippets in the completion menu; taking one must
 unfold it (fields that Tab walks), which an LSP text edit cannot say.
 
-**The diff:** `vendor/gpui-base.patch` (all nine changes; the eighth and
-ninth are appended after the others, for the same files).
+**Tenth change (4 December 2026):** `replace_text_in_ranges` (`state.rs`)
+is public instead of `pub(crate)`.
+
+**Why:** a rename or a formatting from the language server is many edits;
+applied as one batch they make one undo step, and their byte ranges all
+refer to the text before the change.
+
+**The diff:** `vendor/gpui-base.patch` (all ten changes; the eighth to the
+tenth are appended after the others, for the same files).
 
 **When updating gpui-kit:** copy the matching `gpui-base` from the cargo
 registry (`$CARGO_HOME/registry/src/*/gpui-base-<version>`) over

@@ -51,6 +51,8 @@ feather mon-projet/    # un dossier, un fichier, ou rien pour le dossier courant
 | `ctrl-o` / `ctrl-k ctrl-o` | ouvrir un fichier / un dossier avec le sélecteur du système |
 | `ctrl-n` | nouveau fichier |
 | `ctrl-shift-g` | l'onglet Git, à côté des fichiers |
+| `F2` | renommer le symbole sous le curseur dans tout le projet (serveur de langage ; un seul `ctrl-z` annule dans le fichier ouvert) |
+| `shift-alt-f` | formater le fichier (serveur de langage ; un fichier avec un header 42 passe par `c_formatter_42`, sinon il n'est pas touché) |
 | `ctrl-shift-v` (dans un `.md`) | l'aperçu du Markdown, à côté (aussi le bouton Aperçu en haut à droite) |
 | `tab` | dans le terminal, la complétion du shell ; dans la palette (`ctrl-p`, `ctrl-shift-p`), résultat suivant (`shift-tab` : précédent) |
 | `ctrl-tab` / `ctrl-shift-tab` | fichier ouvert suivant / précédent dans la zone de code actuelle (aussi `ctrl-pagedown` / `ctrl-pageup`) |
@@ -95,6 +97,10 @@ Clique dans le terminal ou la liste de fichiers pour lui donner le focus, puis u
 **Git.** Dans la liste des fichiers, comme VSCode : `M` (modifié, pas commité, jaune), `U` (nouveau, pas ajouté, vert), `A` (ajouté, pas commité, vert), `↑` (commité, pas poussé, bleu), et un point sur les dossiers qui en contiennent. L'onglet Git (`ctrl-shift-g`) montre la branche et son avance ou son retard, les fichiers indexés et modifiés (`+` / `−` pour les ajouter ou les retirer, un clic ouvre le fichier), un message et Commit (ce qui est indexé, ou tout s'il n'y a rien d'indexé), Pull et Push. Git n'attend jamais de mot de passe : un push qui en demande un le dit dans la barre d'état.
 
 **Snippets.** Un préfixe puis `Tab` déplie un modèle (`main`, `if`, `while`, `guard`, `make42`…), et `Tab` passe d'un champ au suivant. Ils sont aussi dans le menu d'autocomplétion (« snippet · … »). Les tiens vont dans `snippets/<langage>.toml` du dossier de config ; palette → « Créer un snippet (depuis la sélection)… » en ajoute un dont la sélection est le contenu.
+
+**Renommer, formater.** `F2` sur un nom demande le nouveau, puis le serveur de langage (clangd en C) le change partout : dans les fichiers ouverts (un `ctrl-z` annule) et sur le disque pour les autres. `shift-alt-f` formate le fichier avec le serveur ; basedpyright ne formate pas le Python. Le style de clangd casse la norme : un fichier qui a un header 42 passe par `c_formatter_42` (`pip install --user c-formatter-42`), et sans lui, n'est pas touché.
+
+**Retirer du workspace.** Ce que `--add` a ajouté à la liste des fichiers en sort par la croix au survol, `Suppr` quand il est sélectionné, ou palette → « Retirer du workspace… ». Rien n'est supprimé du disque, et le projet lui-même reste.
 
 **Espaces visibles.** `[editor] whitespace` (Réglages → Éditeur) : `selection` (défaut : un point par espace et `⇥` par tabulation, dans la sélection), `always` ou `never`.
 

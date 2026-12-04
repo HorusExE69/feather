@@ -383,6 +383,28 @@ const EN: &[(&str, &str)] = &[
     ("Aller au panneau de droite", "Go to the panel on the right"),
     ("Aller au panneau du dessus", "Go to the panel above"),
     ("Aller au panneau du dessous", "Go to the panel below"),
+    // Renommer et formater.
+    ("Nouveau nom", "New name"),
+    ("Renommer en « {} »", "Rename to “{}”"),
+    ("Mets le curseur sur un nom pour le renommer", "Put the cursor on a name to rename it"),
+    ("Renommer le symbole", "Rename symbol"),
+    ("Formater le fichier", "Format file"),
+    ("« {} » ne peut pas être renommé ici", "“{}” cannot be renamed here"),
+    ("« {} » → « {} » : {} endroit(s), {} fichier(s)", "“{}” → “{}”: {} place(s), {} file(s)"),
+    ("Renommer : {}", "Rename: {}"),
+    ("Déjà formaté", "Already formatted"),
+    ("Fichier formaté", "File formatted"),
+    ("Formater : {}", "Format: {}"),
+    ("Formaté selon la norme (c_formatter_42)", "Formatted to the norm (c_formatter_42)"),
+    ("Fichier 42 : le formatage de clangd ne suit pas la norme. Installe c_formatter_42 (pip install --user c-formatter-42) pour formater selon la norme", "42 file: clangd's formatting does not follow the norm. Install c_formatter_42 (pip install --user c-formatter-42) to format to the norm"),
+    ("c_formatter_42 : {}", "c_formatter_42: {}"),
+    ("Pas de serveur de langage pour ce fichier", "No language server for this file"),
+    ("Le serveur de langage démarre encore : réessaie dans un instant", "The language server is still starting: try again in a moment"),
+    ("{} ne sait pas faire ça", "{} cannot do that"),
+    // Retirer du workspace.
+    ("Retirer de la liste des fichiers (rien n'est supprimé du disque)", "Take out of the file list (nothing is deleted from disk)"),
+    ("Retirer du workspace…", "Remove from workspace…"),
+    ("Rien d'ajouté à retirer : seul le projet est dans la liste", "Nothing added to remove: only the project is listed"),
 ];
 
 #[cfg(test)]

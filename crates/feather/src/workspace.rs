@@ -87,6 +87,12 @@ actions!(
         OpenThemeCreator,
         /// ctrl-shift-g: the Git tab, beside the file list.
         ShowGit,
+        /// F2: renames the symbol under the cursor, everywhere.
+        RenameSymbol,
+        /// A file or folder added with --add, out of the list.
+        RemoveFromWorkspace,
+        /// shift-alt-f: formats the file.
+        FormatFile,
         FocusLeft,
         FocusRight,
         FocusUp,
@@ -180,6 +186,10 @@ enum Question {
     Snippet,
     /// The prefix of a new snippet (the selection is its body).
     NewSnippet,
+    /// The new name of the symbol under the cursor (F2).
+    Rename,
+    /// A file or folder added to the list, to take out of it.
+    RemoveRoot,
 }
 
 /// Opens a folder in its window (main's open_request): the welcome
@@ -236,6 +246,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-|", OpenBelow, None),
         KeyBinding::new("ctrl-shift-e", FocusExplorer, None),
         KeyBinding::new("ctrl-shift-g", ShowGit, None),
+        KeyBinding::new("f2", RenameSymbol, Some("EditorPanel")),
+        KeyBinding::new("shift-alt-f", FormatFile, Some("EditorPanel")),
         // ctrl-k + an arrow: the panel next to this one (like Vim's ctrl-w).
         KeyBinding::new("ctrl-k left", FocusLeft, None),
         KeyBinding::new("ctrl-k right", FocusRight, None),
@@ -326,6 +338,8 @@ pub struct Workspace {
     palette_split: Option<Placement>,
     /// What the palette is asking, when it asks something.
     palette_question: Option<Question>,
+    /// F2's symbol: its editor, its name and where it starts.
+    rename_target: Option<(Entity<EditorPanel>, String, usize)>,
     /// The settings page, once opened (it may have been closed since).
     settings_page: Option<Entity<SettingsPanel>>,
     /// The Extensions tab, likewise.
@@ -431,6 +445,10 @@ impl Workspace {
         let open_files = cx.subscribe_in(&explorer, window, |this, _, event: &ExplorerEvent, window, cx| {
             match event {
                 ExplorerEvent::OpenFile { path, preview } => this.open_file_as(path.clone(), *preview, window, cx),
+                ExplorerEvent::RootsChanged => {
+                    this.refresh_explorer_git(cx);
+                    cx.notify();
+                }
             }
         });
 
@@ -456,6 +474,7 @@ impl Workspace {
             palette: None,
             palette_split: None,
             palette_question: None,
+            rename_target: None,
             settings_page: None,
             extensions_page: None,
             theme_creator: None,
@@ -1402,6 +1421,16 @@ impl Workspace {
                 Some(t("Créer le preset « {} »")),
             ),
             Question::OpenPreset => (t("Ouvrir un preset"), presets, None),
+            Question::RemoveRoot => (
+                t("Retirer de la liste des fichiers (rien n'est supprimé du disque)"),
+                self.explorer.read(cx).removable_roots().iter().map(|p| p.display().to_string()).collect(),
+                None,
+            ),
+            Question::Rename => (
+                t("Nouveau nom"),
+                Vec::new(),
+                Some(t("Renommer en « {} »")),
+            ),
             Question::NewSnippet => (
                 t("Préfixe du nouveau snippet (la sélection devient son contenu)"),
                 Vec::new(),
@@ -1797,6 +1826,145 @@ impl Workspace {
 
     /// Recomputes an editor's gutter marks (git diff, off the interface's
     /// thread).
+    /// F2's answer: the language server renames `old` (at byte `at` of
+    /// `editor`) to `name` in every file; open files change in place (one
+    /// undo), the others on disk.
+    fn rename_symbol(&mut self, editor: Entity<EditorPanel>, old: String, at: usize, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = editor.read(cx).path().map(Path::to_path_buf) else { return };
+        let text = editor.read(cx).state.read(cx).text().clone();
+        let asked = crate::lsp::rename(&path, &text, at, name.clone(), cx);
+        let Some(task) = self.sent_or_say(asked, cx) else { return };
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |this, window, cx| match result {
+                Ok(edits) if edits.files.is_empty() => this.show_notice(tf("« {} » ne peut pas être renommé ici", &[&old]), cx),
+                Ok(edits) => {
+                    let (places, files) = this.apply_server_edits(edits, window, cx);
+                    this.show_notice(tf("« {} » → « {} » : {} endroit(s), {} fichier(s)", &[&old, &name, &places.to_string(), &files.to_string()]), cx);
+                }
+                Err(e) => this.show_notice(tf("Renommer : {}", &[&e.to_string()]), cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// shift-alt-f: the file formatted by its language server. A file with a
+    /// 42 header goes through c_formatter_42 (the norm) or not at all:
+    /// clangd's own style breaks the norm.
+    fn format_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.current_editor(window, cx) else { return };
+        let Some(path) = editor.read(cx).path().map(Path::to_path_buf) else { return };
+        let text = editor.read(cx).state.read(cx).text().clone();
+        let language = editor.read(cx).language();
+        if matches!(language, "c" | "cpp") && text.to_string().contains("#+#    #+#") {
+            self.format_with_norm(editor, path, text.to_string(), window, cx);
+            return;
+        }
+        let indent = cx.global::<config::Settings>().indent(language);
+        let asked = crate::lsp::format(&path, &text, indent.tab_size as u32, !indent.hard_tabs, cx);
+        let Some(task) = self.sent_or_say(asked, cx) else { return };
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |this, window, cx| match result {
+                Ok(edits) => {
+                    let (places, _) = this.apply_server_edits(edits, window, cx);
+                    this.show_notice(if places == 0 { t("Déjà formaté").to_string() } else { t("Fichier formaté").to_string() }, cx);
+                }
+                Err(e) => this.show_notice(tf("Formater : {}", &[&e.to_string()]), cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// A 42 file: c_formatter_42 (pip install --user c-formatter-42) on a
+    /// copy, its result back in the editor.
+    fn format_with_norm(&mut self, editor: Entity<EditorPanel>, path: PathBuf, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file.c".into());
+        let running = cx.background_spawn(async move {
+            let copy = std::env::temp_dir().join(format!("feather-format-{}-{name}", std::process::id()));
+            std::fs::write(&copy, &text).map_err(|e| e.to_string())?;
+            let out = std::process::Command::new("c_formatter_42").arg(&copy).output();
+            let formatted = std::fs::read_to_string(&copy);
+            let _ = std::fs::remove_file(&copy);
+            match out {
+                Err(_) => Err(None),
+                Ok(out) if !out.status.success() => Err(Some(String::from_utf8_lossy(&out.stderr).trim().to_string())),
+                Ok(_) => formatted.map_err(|e| Some(e.to_string())),
+            }
+            .map_err(|e: Option<String>| e)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = running.await;
+            this.update_in(cx, |this, window, cx| match result {
+                Ok(formatted) => {
+                    editor.update(cx, |e, cx| e.replace_all(&formatted, window, cx));
+                    this.show_notice(t("Formaté selon la norme (c_formatter_42)"), cx);
+                }
+                Err(None) => this.show_notice(t("Fichier 42 : le formatage de clangd ne suit pas la norme. Installe c_formatter_42 (pip install --user c-formatter-42) pour formater selon la norme"), cx),
+                Err(Some(e)) => this.show_notice(tf("c_formatter_42 : {}", &[&e]), cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The request's task, or None after saying why there is none.
+    fn sent_or_say(&mut self, asked: crate::lsp::Asked, cx: &mut Context<Self>) -> Option<Task<anyhow::Result<crate::lsp::Edits>>> {
+        match asked {
+            crate::lsp::Asked::Sent(task) => Some(task),
+            crate::lsp::Asked::NoServer => {
+                self.show_notice(t("Pas de serveur de langage pour ce fichier"), cx);
+                None
+            }
+            crate::lsp::Asked::NotReady => {
+                self.show_notice(t("Le serveur de langage démarre encore : réessaie dans un instant"), cx);
+                None
+            }
+            crate::lsp::Asked::Unsupported(server) => {
+                self.show_notice(tf("{} ne sait pas faire ça", &[server]), cx);
+                None
+            }
+        }
+    }
+
+    /// A server's edits: open files in their editor (one undo each), the
+    /// others written on disk. (places changed, files changed).
+    fn apply_server_edits(&mut self, edits: crate::lsp::Edits, window: &mut Window, cx: &mut Context<Self>) -> (usize, usize) {
+        let (mut places, mut files) = (0, 0);
+        for (path, file_edits) in edits.files {
+            if file_edits.is_empty() {
+                continue;
+            }
+            match self.editor_of_path(&path, cx) {
+                Some(editor) => {
+                    let text = editor.read(cx).state.read(cx).text().clone();
+                    let bytes = crate::lsp::byte_edits(&text, &file_edits, edits.utf16);
+                    places += bytes.len();
+                    editor.update(cx, |e, cx| e.apply_edits(bytes, window, cx));
+                }
+                None => {
+                    let Ok(content) = std::fs::read_to_string(&path) else { continue };
+                    let rope = gpui_kit::component::input::Rope::from(content.as_str());
+                    let bytes = crate::lsp::byte_edits(&rope, &file_edits, edits.utf16);
+                    let mut changed = content;
+                    for (range, new_text) in &bytes {
+                        if range.end <= changed.len() && changed.is_char_boundary(range.start) && changed.is_char_boundary(range.end) {
+                            changed.replace_range(range.clone(), new_text);
+                        }
+                    }
+                    places += bytes.len();
+                    if std::fs::write(&path, changed).is_err() {
+                        continue;
+                    }
+                }
+            }
+            files += 1;
+        }
+        (places, files)
+    }
+
     /// The explorer's git marks, for every repository it shows, read off the
     /// interface's thread (one reading at a time).
     fn refresh_explorer_git(&mut self, cx: &mut Context<Self>) {
@@ -2009,6 +2177,9 @@ impl Workspace {
             c(t("Créer un thème (créateur de thème)"), Box::new(OpenThemeCreator)),
             c(t("Aperçu Markdown"), Box::new(MarkdownPreview)),
             c(t("Git : afficher l'onglet"), Box::new(ShowGit)),
+            c(t("Renommer le symbole"), Box::new(RenameSymbol)),
+            c(t("Retirer du workspace…"), Box::new(RemoveFromWorkspace)),
+            c(t("Formater le fichier"), Box::new(FormatFile)),
             c(t("Ouvrir un fichier…"), Box::new(crate::welcome::OpenFileDialog)),
             c(t("Ouvrir un dossier…"), Box::new(crate::welcome::OpenFolderDialog)),
             c(t("Nouveau fichier"), Box::new(crate::welcome::NewFile)),
@@ -2091,6 +2262,16 @@ impl Workspace {
                             editor.update(cx, |e, cx| e.insert_snippet(at, &snippet.body, window, cx));
                             editor.focus_handle(cx).focus(window, cx);
                         }
+                    }
+                }
+                Some(Question::RemoveRoot) => {
+                    let path = PathBuf::from(answer.trim());
+                    self.explorer.update(cx, |x, cx| x.remove_root(&path, cx));
+                }
+                Some(Question::Rename) => {
+                    let name = answer.trim().to_string();
+                    if let Some((editor, old, at)) = self.rename_target.take().filter(|_| !name.is_empty()) {
+                        self.rename_symbol(editor, old, at, name, window, cx);
                     }
                 }
                 Some(Question::NewSnippet) => {
@@ -2278,6 +2459,24 @@ impl Render for Workspace {
             .on_action(cx.listener(|_, _: &FocusRight, window, cx| focus_toward(crate::geometry::Direction::Right, window, cx)))
             .on_action(cx.listener(|_, _: &FocusUp, window, cx| focus_toward(crate::geometry::Direction::Up, window, cx)))
             .on_action(cx.listener(|_, _: &FocusDown, window, cx| focus_toward(crate::geometry::Direction::Down, window, cx)))
+            .on_action(cx.listener(|this, _: &RenameSymbol, window, cx| {
+                let Some(editor) = this.current_editor(window, cx) else { return };
+                let (name, at) = editor.read(cx).name_at_cursor(cx);
+                if name.is_empty() {
+                    this.show_notice(t("Mets le curseur sur un nom pour le renommer"), cx);
+                    return;
+                }
+                this.rename_target = Some((editor, name, at));
+                this.ask(Question::Rename, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FormatFile, window, cx| this.format_file(window, cx)))
+            .on_action(cx.listener(|this, _: &RemoveFromWorkspace, window, cx| {
+                if this.explorer.read(cx).removable_roots().is_empty() {
+                    this.show_notice(t("Rien d'ajouté à retirer : seul le projet est dans la liste"), cx);
+                } else {
+                    this.ask(Question::RemoveRoot, window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &ShowGit, window, cx| {
                 let panel = this.git_panel.clone();
                 this.reveal(panel, DockPlacement::Left, window, cx);
@@ -3325,7 +3524,8 @@ while True:
     method = m.get("method")
     if method == "initialize":
         send({"jsonrpc": "2.0", "id": m["id"], "result": {"capabilities": {"positionEncoding": "utf-32",
-            "completionProvider": {}, "hoverProvider": True, "definitionProvider": True}}})
+            "completionProvider": {}, "hoverProvider": True, "definitionProvider": True,
+            "renameProvider": True, "documentFormattingProvider": True}}})
     elif method in ("textDocument/didOpen", "textDocument/didChange"):
         params = m["params"]
         text = params["textDocument"].get("text") or params["contentChanges"][0]["text"]
@@ -3351,6 +3551,32 @@ while True:
             send({"jsonrpc": "2.0", "id": m["id"], "result": []})
         else:
             send({"jsonrpc": "2.0", "id": m["id"], "result": [{"label": "ft_strlen"}, {"label": "ft_strdup"}]})
+    elif method == "textDocument/rename":
+        import os, re
+        params = m["params"]
+        uri, pos = params["textDocument"]["uri"], params["position"]
+        line = docs.get(uri, "").split("\n")[pos["line"]]
+        s = e = pos["character"]
+        while s > 0 and (line[s - 1].isalnum() or line[s - 1] == "_"):
+            s -= 1
+        while e < len(line) and (line[e].isalnum() or line[e] == "_"):
+            e += 1
+        word, changes = line[s:e], {}
+        folder = os.path.dirname(uri[len("file://"):])
+        for name in sorted(os.listdir(folder)):
+            if not name.endswith(".c"):
+                continue
+            u = "file://" + os.path.join(folder, name)
+            text = docs.get(u) or open(os.path.join(folder, name)).read()
+            edits = [{"range": {"start": {"line": i, "character": w.start()}, "end": {"line": i, "character": w.end()}},
+                "newText": params["newName"]} for i, l in enumerate(text.split("\n")) for w in re.finditer(r"\b%s\b" % re.escape(word), l)]
+            if edits:
+                changes[u] = edits
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"changes": changes}})
+    elif method == "textDocument/formatting":
+        lines = docs.get(m["params"]["textDocument"]["uri"], "").split("\n")
+        whole = {"start": {"line": 0, "character": 0}, "end": {"line": len(lines) - 1, "character": len(lines[-1])}}
+        send({"jsonrpc": "2.0", "id": m["id"], "result": [{"range": whole, "newText": "\n".join(l.rstrip() for l in lines)}]})
     elif method == "exit":
         break
     elif "id" in m:
@@ -3566,6 +3792,94 @@ while True:
     }
 
     #[cfg(unix)]
+    /// A project whose clangd is the fake server; `files` written in src/.
+    fn with_fake_server<'a>(name: &str, files: &[(&str, &str)], cx: &'a mut TestAppContext) -> (std::path::PathBuf, Entity<Workspace>, &'a mut VisualTestContext) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = project(name).canonicalize().unwrap();
+        let servers = dir.join("servers");
+        std::fs::create_dir_all(servers.join("bin")).unwrap();
+        let fake = servers.join("bin/clangd");
+        std::fs::write(&fake, FAKE_SERVER).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for (file, text) in files {
+            std::fs::write(dir.join("src").join(file), text).unwrap();
+        }
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.executor().allow_parking();
+        cx.update(|_, cx| cx.set_global(crate::lsp::ServersDir(servers.clone())));
+        (dir, workspace, cx)
+    }
+
+    #[gpui_kit::test]
+    fn f2_renames_in_open_and_closed_files(cx: &mut TestAppContext) {
+        // "oops" makes the server answer: then it is ready.
+        let (dir, workspace, cx) = with_fake_server(
+            "lsp-rename",
+            &[("main.c", "// oops\nint count;\nint main(void)\n{\n\treturn (count);\n}\n"), ("other.c", "extern int count;\n")],
+            cx,
+        );
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("src/main.c"), window, cx)));
+        let editor = cx.update(|_, cx| workspace.read(cx).editor_of_path(&dir.join("src/main.c"), cx).unwrap());
+        let state = cx.update(|_, cx| editor.read(cx).state.clone());
+        wait_until_for(cx, 2000, |cx| cx.update(|_, cx| state.read(cx).diagnostics().is_some_and(|d| !d.is_empty())));
+        let at = "// oops\nint ".len();
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.rename_symbol(editor.clone(), "count".into(), at, "total".into(), window, cx)));
+        wait_until_for(cx, 2000, |cx| cx.update(|_, cx| state.read(cx).value().matches("total").count() == 2));
+        assert_eq!(std::fs::read_to_string(dir.join("src/other.c")).unwrap(), "extern int total;\n", "the closed file, on disk");
+        // One undo puts the open file back.
+        cx.simulate_keystrokes("ctrl-z");
+        assert_eq!(cx.update(|_, cx| state.read(cx).value().matches("count").count()), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn shift_alt_f_formats_but_not_a_42_file_without_its_formatter(cx: &mut TestAppContext) {
+        let (dir, workspace, cx) = with_fake_server(
+            "lsp-format",
+            &[("main.c", "// oops\nint a;   \nint b;\t\n"), ("ft_norm.c", "/* #+#    #+# */\nint a;   \n")],
+            cx,
+        );
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("src/main.c"), window, cx)));
+        let state = cx.update(|_, cx| workspace.read(cx).editor_of_path(&dir.join("src/main.c"), cx).unwrap().read(cx).state.clone());
+        wait_until_for(cx, 2000, |cx| cx.update(|_, cx| state.read(cx).diagnostics().is_some_and(|d| !d.is_empty())));
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.format_file(window, cx)));
+        wait_until_for(cx, 2000, |cx| cx.update(|_, cx| state.read(cx).value() == "// oops\nint a;\nint b;\n"));
+
+        // A 42 file: not clangd's style. Without c_formatter_42, it says so.
+        if std::process::Command::new("c_formatter_42").arg("--help").output().is_err() {
+            cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("src/ft_norm.c"), window, cx)));
+            cx.update(|window, cx| workspace.update(cx, |w, cx| w.format_file(window, cx)));
+            let notice = |cx: &mut VisualTestContext| cx.update(|_, cx| workspace.read(cx).notice.as_ref().map(|(n, _)| n.to_string()));
+            wait_until(cx, |cx| notice(cx).is_some_and(|n| n.contains("c_formatter_42")));
+            let text = cx.update(|_, cx| workspace.read(cx).editor_of_path(&dir.join("src/ft_norm.c"), cx).unwrap().read(cx).state.read(cx).value().to_string());
+            assert!(text.contains("int a;   "), "left as it was");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn an_added_file_or_folder_leaves_the_list_but_not_the_project(cx: &mut TestAppContext) {
+        let dir = project("remove-root").canonicalize().unwrap();
+        let other = project("remove-root-other").canonicalize().unwrap();
+        std::fs::write(other.join("notes.txt"), "x").unwrap();
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.update(|window, cx| workspace.update(cx, |w, cx| {
+            w.add_folder(other.join("src"), cx);
+            w.add_path(other.join("notes.txt"), window, cx);
+        }));
+        let roots = |cx: &mut VisualTestContext| cx.update(|_, cx| workspace.read(cx).explorer.read(cx).roots().to_vec());
+        assert_eq!(roots(cx).len(), 3);
+        cx.update(|_, cx| workspace.read(cx).explorer.clone().update(cx, |x, cx| {
+            assert!(x.remove_root(&other.join("notes.txt"), cx));
+            assert!(!x.remove_root(&dir, cx), "the project stays");
+        }));
+        assert_eq!(roots(cx), [dir.clone(), other.join("src")]);
+        assert!(other.join("notes.txt").exists(), "nothing deleted on disk");
+        assert!(cx.update(|_, cx| workspace.read(cx).session(cx)).is_none_or(|s| !s.folders.contains(&other.join("notes.txt"))));
+        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(other).unwrap();
+    }
+
     #[gpui_kit::test]
     fn a_file_opened_before_its_server_is_installed_gets_it_after(cx: &mut TestAppContext) {
         use std::os::unix::fs::PermissionsExt as _;

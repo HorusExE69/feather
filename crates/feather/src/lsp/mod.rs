@@ -844,6 +844,144 @@ pub fn uri_to_path(uri: &Uri) -> Option<PathBuf> {
     Some(PathBuf::from(path))
 }
 
+
+/// Text edits of files, as a server sent them (columns in UTF-16 units
+/// when `utf16`): see [`byte_edits`].
+pub struct Edits {
+    pub utf16: bool,
+    pub files: Vec<(PathBuf, Vec<lsp_types::TextEdit>)>,
+}
+
+/// What asking the server of a file gave.
+pub enum Asked {
+    /// No server has this file (none for its language, or not installed).
+    NoServer,
+    /// Still starting.
+    NotReady,
+    /// Its server cannot do that (its name).
+    Unsupported(&'static str),
+    Sent(Task<Result<Edits>>),
+}
+
+/// The running server that has `path` open, and the file's key there.
+fn server_of(path: &Path, cx: &App) -> Option<(Entity<Server>, String)> {
+    let key = path_to_uri(path)?.as_str().to_string();
+    let servers = cx.try_global::<Servers>()?;
+    servers.running.values().find(|s| s.read(cx).documents.contains_key(&key)).map(|s| (s.clone(), key))
+}
+
+/// Asks `path`'s server: `supported` reads its capabilities, `send` makes
+/// the request (the text sent first if it changed).
+fn ask_server(
+    path: &Path,
+    text: &Rope,
+    cx: &mut App,
+    supported: impl FnOnce(&ServerCapabilities) -> bool,
+    send: impl FnOnce(&Arc<Rpc>, &Server, &str) -> Option<std::pin::Pin<Box<dyn Future<Output = Result<Vec<(PathBuf, Vec<lsp_types::TextEdit>)>>>>>>,
+) -> Asked {
+    let Some((server, key)) = server_of(path, cx) else { return Asked::NoServer };
+    server.update(cx, |server, cx| {
+        if server.status != Status::Ready {
+            return Asked::NotReady;
+        }
+        if !server.capabilities.as_ref().is_some_and(supported) {
+            return Asked::Unsupported(server.spec.name);
+        }
+        server.flush(&key, text);
+        let Some(rpc) = server.rpc.clone() else { return Asked::NotReady };
+        let Some(request) = send(&rpc, server, &key) else { return Asked::NotReady };
+        let utf16 = server.utf16;
+        Asked::Sent(cx.spawn(async move |_, _| Ok(Edits { utf16, files: request.await? })))
+    })
+}
+
+fn yes<T>(capability: &Option<lsp_types::OneOf<bool, T>>) -> bool {
+    matches!(capability, Some(lsp_types::OneOf::Left(true)) | Some(lsp_types::OneOf::Right(_)))
+}
+
+/// F2: renames the symbol at `offset` everywhere the server knows of.
+pub fn rename(path: &Path, text: &Rope, offset: usize, new_name: String, cx: &mut App) -> Asked {
+    ask_server(path, text, cx, |c| yes(&c.rename_provider), |rpc, server, key| {
+        let position = server.document_position(key, text, offset)?;
+        let request = rpc.request::<request::Rename>(lsp_types::RenameParams {
+            text_document_position: position,
+            new_name,
+            work_done_progress_params: Default::default(),
+        });
+        Some(Box::pin(async move { Ok(request.await?.map(workspace_edit_files).unwrap_or_default()) }))
+    })
+}
+
+/// shift-alt-f: the server's formatting of the whole file.
+pub fn format(path: &Path, text: &Rope, tab_size: u32, insert_spaces: bool, cx: &mut App) -> Asked {
+    let path_buf = path.to_path_buf();
+    ask_server(path, text, cx, |c| yes(&c.document_formatting_provider), move |rpc, server, key| {
+        let uri = server.documents.get(key)?.uri.clone();
+        let request = rpc.request::<request::Formatting>(lsp_types::DocumentFormattingParams {
+            text_document: TextDocumentIdentifier { uri },
+            options: lsp_types::FormattingOptions { tab_size, insert_spaces, ..Default::default() },
+            work_done_progress_params: Default::default(),
+        });
+        Some(Box::pin(async move { Ok(vec![(path_buf, request.await?.unwrap_or_default())]) }))
+    })
+}
+
+/// A rename's answer, file by file (either of the protocol's two forms).
+fn workspace_edit_files(edit: lsp_types::WorkspaceEdit) -> Vec<(PathBuf, Vec<lsp_types::TextEdit>)> {
+    use lsp_types::{DocumentChangeOperation, DocumentChanges, OneOf};
+    let mut files: Vec<(PathBuf, Vec<lsp_types::TextEdit>)> = Vec::new();
+    let mut add = |uri: &Uri, edits: Vec<lsp_types::TextEdit>| {
+        if let Some(path) = uri_to_path(uri) {
+            match files.iter_mut().find(|(p, _)| *p == path) {
+                Some((_, all)) => all.extend(edits),
+                None => files.push((path, edits)),
+            }
+        }
+    };
+    let document_edit = |edit: lsp_types::TextDocumentEdit| {
+        let edits = edit
+            .edits
+            .into_iter()
+            .map(|e| match e {
+                OneOf::Left(e) => e,
+                OneOf::Right(annotated) => annotated.text_edit,
+            })
+            .collect::<Vec<_>>();
+        (edit.text_document.uri, edits)
+    };
+    match edit.document_changes {
+        Some(DocumentChanges::Edits(edits)) => {
+            for e in edits {
+                let (uri, edits) = document_edit(e);
+                add(&uri, edits);
+            }
+        }
+        Some(DocumentChanges::Operations(operations)) => {
+            for operation in operations {
+                if let DocumentChangeOperation::Edit(e) = operation {
+                    let (uri, edits) = document_edit(e);
+                    add(&uri, edits);
+                }
+            }
+        }
+        None => {
+            for (uri, edits) in edit.changes.unwrap_or_default() {
+                add(&uri, edits);
+            }
+        }
+    }
+    files
+}
+
+/// `edits` as byte ranges of `text` (the file as the server saw it), the
+/// last first: applied in this order, each leaves the next ones' place.
+pub fn byte_edits(text: &Rope, edits: &[lsp_types::TextEdit], utf16: bool) -> Vec<(std::ops::Range<usize>, String)> {
+    let at = |p: Position| text.position_to_offset(&if utf16 { from_utf16(text, p) } else { p });
+    let mut out: Vec<_> = edits.iter().map(|e| (at(e.range.start)..at(e.range.end), e.new_text.clone())).collect();
+    out.sort_by(|a, b| b.0.start.cmp(&a.0.start));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     // No glob import: with test-support, gpui's `test` macro would shadow

@@ -142,7 +142,7 @@ Faites : accueil (onglet « Accueil », sélecteur du système avec `ctrl-o` / `
 
 Corrigés : `--add` avec un fichier ; le dossier en double dans la session (chemins relatifs) ; les flashs à l'enregistrement (le header 42 remplaçait tout le texte : seule la partie changée est remplacée, et pas tant que la bulle d'autocomplétion est ouverte) ; un plantage sur un emoji en début de chaîne Python ; la barre d'onglets compacte (hauteur, double trait, centrage) ; un serveur tout juste écrit « occupé » au lancement (relancé).
 
-Reste : l'opacité réelle (0.6 donne à peu près 0.73 ; à mesurer devant un fond connu) ; l'animation à l'ouverture d'un split ; une image de fond pour les thèmes ; l'instance unique sous Windows ; renommer un symbole et formater (LSP) ; d'autres langages (Lua, shellcheck, HTML/CSS : leurs serveurs se téléchargent, à faire avec l'accord de l'utilisateur).
+Reste : l'opacité réelle (0.6 donne à peu près 0.73 ; à mesurer devant un fond connu) ; l'animation à l'ouverture d'un split ; une image de fond pour les thèmes ; l'instance unique sous Windows ; d'autres langages (Lua, shellcheck, HTML/CSS : leurs serveurs se téléchargent, à faire avec l'accord de l'utilisateur).
 
 ## Idées ajoutées le 1er décembre 2026
 
