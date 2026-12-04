@@ -48,6 +48,32 @@ pub struct EditorSettings {
     /// The bar above the code: the file, then the class and function the
     /// cursor is in.
     pub breadcrumbs: bool,
+    /// Which tool formats Python (shift-alt-f).
+    pub python_formatter: PythonFormatter,
+}
+
+/// Python's formatter. Auto: the first installed of autopep8 (PEP 8, what
+/// flake8 checks), ruff and black.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum PythonFormatter {
+    #[default]
+    Auto,
+    Autopep8,
+    Ruff,
+    Black,
+}
+
+impl PythonFormatter {
+    /// The tools to try, in order.
+    pub fn tools(self) -> &'static [&'static str] {
+        match self {
+            Self::Auto => &["autopep8", "ruff", "black"],
+            Self::Autopep8 => &["autopep8"],
+            Self::Ruff => &["ruff"],
+            Self::Black => &["black"],
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
@@ -70,6 +96,7 @@ impl Default for EditorSettings {
             whitespace: Whitespace::default(),
             rounded_selection: true,
             breadcrumbs: true,
+            python_formatter: PythonFormatter::default(),
         }
     }
 }
@@ -453,6 +480,10 @@ rounded_selection = true
 # La barre au-dessus du code : le fichier, puis la classe et la fonction où
 # est le curseur (un clic y va).
 breadcrumbs = true
+# Le formateur du Python (shift-alt-f) : "auto" (le premier installé de
+# autopep8, ruff, black), "autopep8" (PEP 8, ce que vérifie flake8), "ruff"
+# ou "black".
+python_formatter = "auto"
 
 [terminal]
 font_family = "JetBrainsMono Nerd Font"

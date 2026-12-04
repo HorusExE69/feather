@@ -402,7 +402,11 @@ const EN: &[(&str, &str)] = &[
     ("Le serveur de langage démarre encore : réessaie dans un instant", "The language server is still starting: try again in a moment"),
     ("{} ne sait pas faire ça", "{} cannot do that"),
     ("Fichier formaté ({})", "File formatted ({})"),
-    ("Pas de formateur Python : installe ruff ou black (pip install --user ruff)", "No Python formatter: install ruff or black (pip install --user ruff)"),
+    ("Pas de formateur Python : installe autopep8 (pip install --user autopep8), ruff ou black", "No Python formatter: install autopep8 (pip install --user autopep8), ruff or black"),
+    ("{} n'est pas installé (pip install --user {})", "{} is not installed (pip install --user {})"),
+    ("Automatique", "Automatic"),
+    ("Formateur Python", "Python formatter"),
+    ("shift-alt-f. Automatique : le premier installé de autopep8 (PEP 8, ce que vérifie flake8), ruff et black.", "shift-alt-f. Automatic: the first installed of autopep8 (PEP 8, what flake8 checks), ruff and black."),
     // Retirer du workspace.
     ("Retirer de la liste des fichiers (rien n'est supprimé du disque)", "Take out of the file list (nothing is deleted from disk)"),
     ("Retirer du workspace…", "Remove from workspace…"),

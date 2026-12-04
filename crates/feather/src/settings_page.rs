@@ -205,6 +205,24 @@ fn editor_page() -> SettingPage {
         },
         |value: SharedString, cx| set(&["editor", "whitespace"], toml_edit::value(value.as_ref()), cx),
     );
+    let python_formatter = SettingField::dropdown(
+        vec![
+            ("auto".into(), t("Automatique").into()),
+            ("autopep8".into(), "autopep8".into()),
+            ("ruff".into(), "ruff".into()),
+            ("black".into(), "black".into()),
+        ],
+        |cx| {
+            match settings(cx).editor.python_formatter {
+                config::PythonFormatter::Auto => "auto",
+                config::PythonFormatter::Autopep8 => "autopep8",
+                config::PythonFormatter::Ruff => "ruff",
+                config::PythonFormatter::Black => "black",
+            }
+            .into()
+        },
+        |value: SharedString, cx| set(&["editor", "python_formatter"], toml_edit::value(value.as_ref()), cx),
+    );
     let breadcrumbs = SettingField::switch(
         |cx| settings(cx).editor.breadcrumbs,
         |on, cx| set(&["editor", "breadcrumbs"], toml_edit::value(on), cx),
@@ -225,6 +243,9 @@ fn editor_page() -> SettingPage {
             .item(SettingItem::new(t("Barre de contexte"), breadcrumbs).description(t("Au-dessus du code : le fichier, puis la classe et la fonction où est le curseur.")))
             .item(SettingItem::new(t("Sélection arrondie"), rounded).description(t("Les coins de la sélection arrondis.")))
             .item(SettingItem::new(t("Espaces et tabulations visibles"), whitespace).description(t("Un point pour chaque espace, ⇥ pour chaque tabulation.")))
+            .item(SettingItem::new(t("Formateur Python"), python_formatter).description(
+                t("shift-alt-f. Automatique : le premier installé de autopep8 (PEP 8, ce que vérifie flake8), ruff et black."),
+            ))
             .item(SettingItem::new(t("Flèches d'erreurs"), arrows).description(
                 t("En haut et en bas du code, pour les erreurs hors de l'écran : plus à droite, plus loin."),
             ))
