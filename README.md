@@ -102,6 +102,8 @@ Clique dans le terminal ou la liste de fichiers pour lui donner le focus, puis u
 
 **Retirer du workspace.** Ce que `--add` a ajouté à la liste des fichiers en sort par la croix au survol, `Suppr` quand il est sélectionné, ou palette → « Retirer du workspace… ». Rien n'est supprimé du disque, et le projet lui-même reste.
 
+**Lire le code.** Au-dessus du code, une barre montre le fichier puis la classe et la fonction où est le curseur (Python, C) ; un clic y va (`[editor] breadcrumbs`). Un nom sélectionné en entier éclaire ses autres apparitions dans le fichier. La sélection a des coins arrondis (`[editor] rounded_selection`). En Python, `self` et `cls`, les attributs après un point, les classes héritées et les types entre guillemets (`"Maze"`) ont leur couleur partout. `Backspace` dans une indentation d'espaces revient d'un cran entier.
+
 **Espaces visibles.** `[editor] whitespace` (Réglages → Éditeur) : `selection` (défaut : un point par espace et `⇥` par tabulation, dans la sélection), `always` ou `never`.
 
 **Couleurs.** Le `f` de `f"…"` en Python, les `%d`, `%s`, `\n`… des chaînes C ont leur propre couleur.

@@ -43,6 +43,11 @@ pub struct EditorSettings {
     pub error_arrows: bool,
     /// Spaces (•) and tabs (⇥) shown: in the selection, always, never.
     pub whitespace: Whitespace,
+    /// The selection's corners rounded.
+    pub rounded_selection: bool,
+    /// The bar above the code: the file, then the class and function the
+    /// cursor is in.
+    pub breadcrumbs: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
@@ -63,6 +68,8 @@ impl Default for EditorSettings {
             accept_completion: AcceptCompletion::default(),
             error_arrows: true,
             whitespace: Whitespace::default(),
+            rounded_selection: true,
+            breadcrumbs: true,
         }
     }
 }
@@ -441,6 +448,11 @@ error_arrows = true
 # Les espaces (•) et les tabulations (⇥) visibles : "selection" (dans la
 # sélection), "always" (partout) ou "never".
 whitespace = "selection"
+# Les coins de la sélection arrondis (false : carrés).
+rounded_selection = true
+# La barre au-dessus du code : le fichier, puis la classe et la fonction où
+# est le curseur (un clic y va).
+breadcrumbs = true
 
 [terminal]
 font_family = "JetBrainsMono Nerd Font"

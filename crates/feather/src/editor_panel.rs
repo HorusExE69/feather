@@ -137,6 +137,13 @@ pub struct EditorPanel {
     _redraw: Subscription,
     /// The gutter's marks of what changed since the last commit.
     git_marks: Option<gpui_kit::component::input::GutterDecorationCollection>,
+    /// The breadcrumb bar's scopes, for (cursor line, text length).
+    scopes_for: ((usize, usize), Vec<(usize, String, ScopeKind)>),
+    /// The other places of the selected name, lightly highlighted.
+    occurrences: Option<gpui_kit::component::input::RangeDecorationCollection>,
+    /// The selection and text length they were found for.
+    occurrences_for: (std::ops::Range<usize>, usize),
+    _selection: Subscription,
     /// The last changes shown, to redraw them only when they change.
     git_changes: Vec<crate::git_marks::Change>,
     /// The untitled editor shown when nothing is open: the welcome screen
@@ -301,6 +308,11 @@ fn changed_part<'a>(old: &str, new: &'a str) -> Option<(std::ops::Range<usize>, 
     Some((start..old.len() - end, &new[start..new.len() - end]))
 }
 
+/// settings.toml's editor.rounded_selection: the corners' radius.
+fn selection_rounding(cx: &App) -> Pixels {
+    if cx.global::<Settings>().editor.rounded_selection { px(4.) } else { px(0.) }
+}
+
 /// settings.toml's editor.whitespace: (marks shown, only in the selection).
 fn whitespace_marks(cx: &App) -> (bool, bool) {
     match cx.global::<Settings>().editor.whitespace {
@@ -308,6 +320,107 @@ fn whitespace_marks(cx: &App) -> (bool, bool) {
         crate::config::Whitespace::Always => (true, false),
         crate::config::Whitespace::Never => (false, false),
     }
+}
+
+/// The other whole-word places of the name `selected` covers in `text`
+/// (nothing when the selection is not exactly a name); 1000 at most.
+fn other_places(text: &str, selected: std::ops::Range<usize>) -> Vec<std::ops::Range<usize>> {
+    let is_name = |c: char| c.is_alphanumeric() || c == '_';
+    let Some(word) = text.get(selected.clone()) else { return Vec::new() };
+    let whole = !word.is_empty()
+        && word.chars().count() <= 64
+        && word.chars().all(is_name)
+        && !text[..selected.start].chars().next_back().is_some_and(is_name)
+        && !text[selected.end..].chars().next().is_some_and(is_name);
+    if !whole {
+        return Vec::new();
+    }
+    text.match_indices(word)
+        .filter(|(at, _)| *at != selected.start)
+        .filter(|(at, _)| {
+            !text[..*at].chars().next_back().is_some_and(is_name) && !text[at + word.len()..].chars().next().is_some_and(is_name)
+        })
+        .map(|(at, _)| at..at + word.len())
+        .take(1000)
+        .collect()
+}
+
+/// What a scope of the breadcrumb bar is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScopeKind {
+    Class,
+    Function,
+}
+
+/// The classes and functions around `line` (from 0), outermost first:
+/// (their line, name, kind). Python by indentation; C in the 42 style (the
+/// body's `{` at the start of a line, after its signature) or with the `{`
+/// ending a signature at the start of a line.
+fn scopes(lines: &[&str], line: usize, language: &str) -> Vec<(usize, String, ScopeKind)> {
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let name_before_paren = |l: &str| {
+        let head = l.split('(').next().unwrap_or("");
+        head.trim_end().rsplit(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or("").to_string()
+    };
+    let line = line.min(lines.len().saturating_sub(1));
+    let mut found = Vec::new();
+    match language {
+        "python" => {
+            let mut limit = usize::MAX;
+            for at in (0..=line).rev() {
+                let text = lines[at];
+                let code = text.trim_start();
+                if code.is_empty() || code.starts_with('#') {
+                    continue;
+                }
+                let depth = indent(text);
+                // The line itself counts when it opens a scope; above, only
+                // what encloses it (less indented).
+                if at != line && depth >= limit {
+                    continue;
+                }
+                let header = code.strip_prefix("async ").unwrap_or(code);
+                if let Some(rest) = header.strip_prefix("class ") {
+                    let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                    found.push((at, name, ScopeKind::Class));
+                } else if let Some(rest) = header.strip_prefix("def ") {
+                    let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                    found.push((at, name, ScopeKind::Function));
+                }
+                if at != line || header.starts_with("class ") || header.starts_with("def ") {
+                    limit = limit.min(depth);
+                } else {
+                    limit = depth;
+                }
+                if limit == 0 {
+                    break;
+                }
+            }
+        }
+        "c" | "cpp" => {
+            for at in (0..=line).rev() {
+                let text = lines[at];
+                if text.starts_with('}') && at != line {
+                    break;
+                }
+                let opens_alone = text.trim_end() == "{";
+                let opens_after = !text.starts_with(char::is_whitespace) && text.trim_end().ends_with('{') && text.contains('(');
+                if opens_alone || opens_after {
+                    let signature = if opens_alone { (0..at).rev().map(|i| lines[i]).find(|l| !l.trim().is_empty()) } else { Some(text) };
+                    if let Some(signature) = signature.filter(|s| s.contains('(')) {
+                        let name = name_before_paren(signature);
+                        if !name.is_empty() {
+                            found.push((at, name, ScopeKind::Function));
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        _ => {}
+    }
+    found.reverse();
+    found
 }
 
 /// How many spaces Backspace takes after `before` (the line up to the
@@ -362,7 +475,11 @@ impl EditorPanel {
                     .default_value(text)
             });
             let (show, in_selection) = whitespace_marks(cx);
-            state.update(cx, |s, cx| s.set_whitespace_marks(show, in_selection, cx));
+            let rounding = selection_rounding(cx);
+            state.update(cx, |s, cx| {
+                s.set_whitespace_marks(show, in_selection, cx);
+                s.set_selection_rounding(rounding, cx);
+            });
             // Snippets in the completion menu (a language server joins them
             // later); taking one unfolds it here.
             let this: WeakEntity<Self> = cx.weak_entity();
@@ -390,6 +507,9 @@ impl EditorPanel {
                 .and_then(|p| p.file_name())
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_else(|| t("sans titre").into());
+            // Any change of the editor (a selection among them): the
+            // selected name's other places.
+            let selection = cx.observe(&state, |this: &mut Self, _, cx| this.update_occurrences(cx));
             let changes = cx.subscribe(&state, |this: &mut Self, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.changed(cx);
@@ -409,6 +529,10 @@ impl EditorPanel {
                 _changes: changes,
                 _redraw: redraw,
                 git_marks: None,
+                occurrences: None,
+                scopes_for: ((usize::MAX, 0), Vec::new()),
+                occurrences_for: (0..0, 0),
+                _selection: selection,
                 git_changes: Vec::new(),
                 welcome: None,
                 snippet: None,
@@ -540,6 +664,100 @@ impl EditorPanel {
             s.replace(String::new(), window, cx);
         });
         true
+    }
+
+    /// The bar above the code: the file, then the classes and functions
+    /// around the cursor; a click on one goes to it.
+    fn render_breadcrumbs(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !cx.global::<Settings>().editor.breadcrumbs {
+            return None;
+        }
+        let name = self.path.as_ref()?.file_name()?.to_string_lossy().into_owned();
+        let state = self.state.read(cx);
+        let line = state.cursor_position().line as usize;
+        let key = (line, state.text().len());
+        if self.scopes_for.0 != key {
+            let found = if state.text().len() <= 2_000_000 {
+                let upto = state.text().line_end_offset(line.min(state.text().lines_len().saturating_sub(1)));
+                let head = state.text().slice(0..upto).to_string();
+                let lines: Vec<&str> = head.split('\n').collect();
+                scopes(&lines, line, self.language)
+            } else {
+                Vec::new()
+            };
+            self.scopes_for = (key, found);
+        }
+        let theme = cx.theme();
+        let syntax = &theme.highlight_theme.style.syntax;
+        let (muted, border, fg) = (theme.muted_foreground, theme.border, theme.foreground);
+        let class_color = syntax.style("type").and_then(|s| s.color).unwrap_or(fg);
+        let function_color = syntax.style("function").and_then(|s| s.color).unwrap_or(fg);
+        let mut bar = div()
+            .flex_none()
+            .h(px(22.))
+            .px_3()
+            .flex()
+            .items_center()
+            .gap_1()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_xs()
+            .text_color(muted)
+            .border_b_1()
+            .border_color(border.opacity(0.5))
+            .child(name);
+        for (ix, (at, scope, kind)) in self.scopes_for.1.clone().into_iter().enumerate() {
+            let (color, label) = match kind {
+                ScopeKind::Class => (class_color, scope),
+                ScopeKind::Function => (function_color, format!("{scope}()")),
+            };
+            bar = bar.child("›").child(
+                div()
+                    .id(("scope", ix))
+                    .px_1()
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .text_color(color)
+                    .hover(|s| s.bg(theme.list_hover))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.select_at(at + 1, 0..0, window, cx);
+                        this.state.read(cx).focus_handle(cx).focus(window, cx);
+                    })),
+            );
+        }
+        Some(bar.into_any_element())
+    }
+
+    /// A whole name selected: its other places in the file get a light
+    /// version of the selection's color (like VSCode).
+    fn update_occurrences(&mut self, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        let (selected, length) = (state.selected_range(), state.text().len());
+        if (selected.clone(), length) == self.occurrences_for {
+            return;
+        }
+        self.occurrences_for = (selected.clone(), length);
+        let text = state.value();
+        let places = if length <= 2_000_000 { other_places(&text, selected) } else { Vec::new() };
+        let color = cx.theme().selection;
+        let color = Hsla { a: color.a * 0.45, ..color };
+        let marks: Vec<_> = places
+            .into_iter()
+            .map(|range| {
+                gpui_kit::component::input::RangeDecoration::new(range)
+                    .with_style(gpui_kit::component::input::RangeDecorationStyle::Fill)
+                    .with_color(color)
+            })
+            .collect();
+        match &self.occurrences {
+            Some(collection) => collection.set(marks, cx),
+            None if !marks.is_empty() => {
+                let collection = self.state.update(cx, |s, cx| s.create_range_decorations_collection(marks, cx));
+                self.occurrences = Some(collection);
+            }
+            None => {}
+        }
     }
 
     /// The name under the cursor (letters, digits, `_`) and where it starts.
@@ -871,9 +1089,11 @@ impl EditorPanel {
     pub fn apply_settings(&mut self, cx: &mut Context<Self>) {
         let indent = cx.global::<Settings>().indent(self.language);
         let (show, in_selection) = whitespace_marks(cx);
+        let rounding = selection_rounding(cx);
         self.state.update(cx, |s, cx| {
             s.set_tab_size(indent, cx);
             s.set_whitespace_marks(show, in_selection, cx);
+            s.set_selection_rounding(rounding, cx);
         });
         // The error arrows may have been turned on or off.
         cx.notify();
@@ -1024,6 +1244,7 @@ impl Render for EditorPanel {
         }
         let left_edge = self.left_edge.clone();
         let arrows = separator_x.map(|x| self.render_arrows(x, cx)).unwrap_or_default();
+        let breadcrumbs = self.render_breadcrumbs(cx);
         div()
             .relative()
             .size_full()
@@ -1100,13 +1321,23 @@ impl Render for EditorPanel {
             }))
             .on_action(cx.listener(|this, _: &NextProblem, window, cx| this.jump_to_problem(true, window, cx)))
             .on_action(cx.listener(|this, _: &PreviousProblem, window, cx| this.jump_to_problem(false, window, cx)))
+            .flex()
+            .flex_col()
+            .children(breadcrumbs)
+            // The code, with its error arrows over its top and bottom.
             .child(
-                Editor::new(&self.state)
-                    .bordered(false)
-                    .h(relative(1.))
-                    .gutter_style(GutterStyle::default().with_gap(GUTTER_GAP)),
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        Editor::new(&self.state)
+                            .bordered(false)
+                            .h(relative(1.))
+                            .gutter_style(GutterStyle::default().with_gap(GUTTER_GAP)),
+                    )
+                    .children(arrows),
             )
-            .children(arrows)
             // A Markdown file: its preview a click away (ctrl-shift-v).
             .when(self.language() == "markdown", |this| {
                 this.child(
@@ -1131,6 +1362,32 @@ mod tests {
     use std::path::Path;
 
     use super::language_for;
+
+    #[test]
+    fn scopes_are_found_around_the_cursor() {
+        use super::{ScopeKind::*, scopes};
+        let python = ["class Maze(Base):", "    SIZE = 3", "", "    def draw(self, x):", "        if x:", "            pass", "", "def main():", "    run()"];
+        let names = |line, lang, text: &[&str]| scopes(text, line, lang).into_iter().map(|(_, n, k)| (n, k)).collect::<Vec<_>>();
+        assert_eq!(names(5, "python", &python), [("Maze".to_string(), Class), ("draw".to_string(), Function)]);
+        assert_eq!(names(1, "python", &python), [("Maze".to_string(), Class)]);
+        assert_eq!(names(3, "python", &python), [("Maze".to_string(), Class), ("draw".to_string(), Function)], "on its own line");
+        assert_eq!(names(8, "python", &python), [("main".to_string(), Function)]);
+        let c = ["#include <unistd.h>", "", "int\tft_strlen(char *s)", "{", "\tint\ti;", "", "\treturn (i);", "}", "", "int main(void) {", "  return 0;", "}"];
+        assert_eq!(names(5, "c", &c), [("ft_strlen".to_string(), Function)]);
+        assert!(names(8, "c", &c).is_empty(), "between functions");
+        assert_eq!(names(10, "c", &c), [("main".to_string(), Function)]);
+    }
+
+    #[test]
+    fn a_selected_name_finds_its_other_whole_places() {
+        use super::other_places;
+        let text = "count = 1\nrecount(count)\ncount_two = count";
+        let first = 0..5;
+        let found: Vec<_> = other_places(text, first).into_iter().map(|r| r.start).collect();
+        assert_eq!(found, [18, 37], "not inside recount nor count_two");
+        assert!(other_places(text, 0..3).is_empty(), "part of a name");
+        assert!(other_places(text, 0..7).is_empty(), "not only a name");
+    }
 
     #[test]
     fn backspace_in_spaces_goes_back_one_step() {

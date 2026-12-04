@@ -95,8 +95,16 @@ is public instead of `pub(crate)`.
 applied as one batch they make one undo step, and their byte ranges all
 refer to the text before the change.
 
-**The diff:** `vendor/gpui-base.patch` (all ten changes; the eighth to the
-tenth are appended after the others, for the same files).
+**Eleventh change (4 December 2026):** rounded selections: the field
+`selection_rounding` and `set_selection_rounding` in `state.rs`;
+`layout_selections` (`element.rs`) builds the selection's outline with
+`rounded_outline`, a curve at each corner, outer and inner, when the radius
+is above 0. Search matches keep square corners.
+
+**Why:** `[editor] rounded_selection` (on by default, like Zed).
+
+**The diff:** `vendor/gpui-base.patch` (all eleven changes; the eighth to
+the eleventh are appended after the others, for the same files).
 
 **When updating gpui-kit:** copy the matching `gpui-base` from the cargo
 registry (`$CARGO_HOME/registry/src/*/gpui-base-<version>`) over

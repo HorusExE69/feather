@@ -405,6 +405,12 @@ const EN: &[(&str, &str)] = &[
     ("Retirer de la liste des fichiers (rien n'est supprimé du disque)", "Take out of the file list (nothing is deleted from disk)"),
     ("Retirer du workspace…", "Remove from workspace…"),
     ("Rien d'ajouté à retirer : seul le projet est dans la liste", "Nothing added to remove: only the project is listed"),
+    // Sélection.
+    ("Sélection arrondie", "Rounded selection"),
+    ("Les coins de la sélection arrondis.", "The selection's corners rounded."),
+    // Barre de contexte.
+    ("Barre de contexte", "Context bar"),
+    ("Au-dessus du code : le fichier, puis la classe et la fonction où est le curseur.", "Above the code: the file, then the class and function the cursor is in."),
 ];
 
 #[cfg(test)]

@@ -525,6 +525,8 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) show_whitespaces: bool,
     /// Feather: whitespace marks only inside the selection.
     pub(super) whitespaces_in_selection: bool,
+    /// Feather: the selection's corners rounded by this radius (0: square).
+    pub(super) selection_rounding: Pixels,
     /// This flag tells the renderer to prefer the end of the current visual line.
     pub(crate) cursor_line_end_affinity: bool,
     pub(super) pattern: Option<regex::Regex>,
@@ -1051,6 +1053,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             autocapitalize: None,
             show_whitespaces: false,
             whitespaces_in_selection: false,
+            selection_rounding: px(0.),
             loading: false,
             pattern: None,
             validate: None,
@@ -1638,6 +1641,12 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// spaces and tabs are marked.
     pub fn set_whitespaces_in_selection(&mut self, only: bool, cx: &mut Context<Self>) {
         self.whitespaces_in_selection = only;
+        cx.notify();
+    }
+
+    /// Feather: rounds the selection's corners (0 for square ones).
+    pub fn set_selection_rounding(&mut self, radius: Pixels, cx: &mut Context<Self>) {
+        self.selection_rounding = radius;
         cx.notify();
     }
 

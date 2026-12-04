@@ -1590,11 +1590,16 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 }
             }
             if start < range.end {
-                paths.extend(Self::layout_match_range(
-                    start..range.end,
-                    last_layout,
-                    bounds,
-                ));
+                // Feather: rounded corners when asked.
+                let path = if state.selection_rounding > px(0.) {
+                    Self::layout_range_corners(&(start..range.end), last_layout).and_then(|corners| {
+                        let origin = bounds.origin + point(last_layout.line_number_width, px(0.));
+                        rounded_outline(&frame_outline_points(&corners), origin, state.selection_rounding)
+                    })
+                } else {
+                    Self::layout_match_range(start..range.end, last_layout, bounds)
+                };
+                paths.extend(path);
             }
         }
 
@@ -3236,6 +3241,56 @@ fn print_points_as_svg_path(
             println!("L{},{}", p.x.as_f32() as i32, p.y.as_f32() as i32);
         }
     }
+}
+
+/// Feather: the outline `points` (closed) as a filled path whose corners,
+/// outer and inner, are rounded by `radius` (less where a side is short).
+fn rounded_outline(points: &[Point<Pixels>], origin: Point<Pixels>, radius: Pixels) -> Option<Path> {
+    let mut corners: Vec<(f32, f32)> = Vec::new();
+    for p in points {
+        let p = (f32::from(p.x), f32::from(p.y));
+        if corners.last() != Some(&p) {
+            corners.push(p);
+        }
+    }
+    if corners.len() > 1 && corners.first() == corners.last() {
+        corners.pop();
+    }
+    // Points on a straight side are no corners.
+    let mut i = 0;
+    while corners.len() >= 3 && i < corners.len() {
+        let n = corners.len();
+        let (a, b, c) = (corners[(i + n - 1) % n], corners[i], corners[(i + 1) % n]);
+        if ((b.0 - a.0) * (c.1 - b.1) - (b.1 - a.1) * (c.0 - b.0)).abs() < 0.01 {
+            corners.remove(i);
+        } else {
+            i += 1;
+        }
+    }
+    let n = corners.len();
+    if n < 3 {
+        return None;
+    }
+    let radius = f32::from(radius);
+    let at = |p: (f32, f32)| origin + point(px(p.0), px(p.1));
+    // Where the rounding of corner `i` starts (coming in) and ends.
+    let ends = |i: usize| {
+        let (a, b, c) = (corners[(i + n - 1) % n], corners[i], corners[(i + 1) % n]);
+        let (d_in, d_out) = (((a.0 - b.0).hypot(a.1 - b.1)), ((c.0 - b.0).hypot(c.1 - b.1)));
+        let r = radius.min(d_in / 2.).min(d_out / 2.);
+        let toward = |from: (f32, f32), to: (f32, f32), d: f32| (from.0 + (to.0 - from.0) / d * r, from.1 + (to.1 - from.1) / d * r);
+        (toward(b, a, d_in), toward(b, c, d_out))
+    };
+    let mut builder = gpui::PathBuilder::fill();
+    builder.move_to(at(ends(0).1));
+    for k in 1..=n {
+        let i = k % n;
+        let (start, end) = ends(i);
+        builder.line_to(at(start));
+        builder.curve_to(at(end), at(corners[i]));
+    }
+    builder.close();
+    builder.build().ok()
 }
 
 fn frame_outline_points(corners: &[Corners<Point<Pixels>>]) -> Vec<Point<Pixels>> {
