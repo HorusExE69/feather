@@ -43,6 +43,28 @@ actions!(
     ]
 );
 
+/// Python names by their role, before the query's own rules (see
+/// [`python_word_operators_as_keywords`]).
+const PYTHON_FIRST: &str = r#"
+; A type written as a string ("Maze" in an annotation): a type.
+(type (string) @type)
+; Inherited classes, and the class's own name.
+(class_definition superclasses: (argument_list (identifier) @type))
+(class_definition superclasses: (argument_list (attribute attribute: (identifier) @type)))
+(class_definition name: (identifier) @type)
+((identifier) @variable.special (#match? @variable.special "^(self|cls)$"))
+(call function: (attribute attribute: (identifier) @function.method))
+((call function: (identifier) @function.builtin)
+ (#match? @function.builtin "^(abs|all|any|ascii|bin|bool|breakpoint|bytearray|bytes|callable|chr|classmethod|compile|complex|delattr|dict|dir|divmod|enumerate|eval|exec|filter|float|format|frozenset|getattr|globals|hasattr|hash|help|hex|id|input|int|isinstance|issubclass|iter|len|list|locals|map|max|memoryview|min|next|object|oct|open|ord|pow|print|property|range|repr|reversed|round|set|setattr|slice|sorted|staticmethod|str|sum|super|tuple|type|vars|zip|__import__)$"))
+(call function: (identifier) @function)
+(function_definition name: (identifier) @function)
+(decorator (identifier) @function)
+((identifier) @constant (#match? @constant "^[A-Z][A-Z_0-9]*$"))
+((identifier) @constructor (#match? @constructor "^[A-Z]"))
+; What follows a dot: an attribute, everywhere.
+(attribute attribute: (identifier) @property)
+"#;
+
 /// Python's `and`, `or`, `not`, `in`, `is` are operators for tree-sitter,
 /// like `+`, and no theme colors operators: they stayed plain. As keywords
 /// (VSCode colors them so), they take the keywords' color in every theme.
@@ -58,7 +80,11 @@ fn python_word_operators_as_keywords() {
     }
     // ...and in a list of their own.
     query.push_str(&format!("\n[\n  {}\n] @keyword\n", words.join("\n  ")));
-    config.highlights = query.into();
+    // The highlighter keeps the first capture of a node: the query's
+    // `(identifier) @variable` took every name, so attributes, calls, bases
+    // and self lost their colors depending on where they were. Feather's
+    // rules come first.
+    config.highlights = format!("{PYTHON_FIRST}\n{query}").into();
     registry.register("python", &config);
 }
 
@@ -284,6 +310,18 @@ fn whitespace_marks(cx: &App) -> (bool, bool) {
     }
 }
 
+/// How many spaces Backspace takes after `before` (the line up to the
+/// cursor): back to the previous multiple of `step`, when it is all spaces.
+fn indent_backspace(before: &str, step: usize) -> Option<usize> {
+    if before.is_empty() || !before.bytes().all(|b| b == b' ') {
+        return None;
+    }
+    Some(match before.len() % step {
+        0 => step,
+        rest => rest,
+    })
+}
+
 /// Tree-sitter language for a file.
 fn language_for(path: &Path) -> &'static str {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -477,6 +515,31 @@ impl EditorPanel {
             return;
         }
         self.state.update(cx, |s, cx| s.replace_text_in_ranges(&edits, window, cx));
+    }
+
+    /// Backspace with only spaces before the cursor on its line, in a file
+    /// that indents with spaces: back to the previous indentation step (4
+    /// spaces at once in Python), like a tab. True when it did.
+    fn backspace_indent(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let step = cx.global::<Settings>().indent(self.language);
+        if step.hard_tabs || step.tab_size < 2 {
+            return false;
+        }
+        let state = self.state.read(cx);
+        let range = state.selected_range();
+        if !range.is_empty() {
+            return false;
+        }
+        let text = state.value();
+        let at = range.start.min(text.len());
+        let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+        let before = &text[line_start..at];
+        let Some(remove) = indent_backspace(before, step.tab_size) else { return false };
+        self.state.update(cx, |s, cx| {
+            s.set_selected_range(at - remove..at, cx);
+            s.replace(String::new(), window, cx);
+        });
+        true
     }
 
     /// The name under the cursor (letters, digits, `_`) and where it starts.
@@ -967,6 +1030,12 @@ impl Render for EditorPanel {
             .key_context("EditorPanel")
             // Before the editor types the key: a bracket or a quote over a
             // selection wraps it.
+            // Backspace in an indentation of spaces: one whole step back.
+            .capture_action(cx.listener(|this, _: &gpui_kit::component::input::Backspace, window, cx| {
+                if this.backspace_indent(window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.surround(event, window, cx) {
                     cx.stop_propagation();
@@ -1062,6 +1131,16 @@ mod tests {
     use std::path::Path;
 
     use super::language_for;
+
+    #[test]
+    fn backspace_in_spaces_goes_back_one_step() {
+        use super::indent_backspace;
+        assert_eq!(indent_backspace("        ", 4), Some(4));
+        assert_eq!(indent_backspace("      ", 4), Some(2), "to the previous step");
+        assert_eq!(indent_backspace("    x", 4), None, "not in the indentation");
+        assert_eq!(indent_backspace("", 4), None);
+        assert_eq!(indent_backspace("\t", 4), None);
+    }
 
     #[test]
     fn only_the_changed_part_is_replaced() {

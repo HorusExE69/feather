@@ -118,8 +118,8 @@ number = { color = "#f5d6a5" }
 boolean = { color = "#f5d6a5" }
 constant = { color = "#d9a0d5" }
 attribute = { color = "#b9a7e8" }
-property = { color = "#e8d8e3" }
-"variable.special" = { color = "#ffbed3" }
+property = { color = "#e3c08d" }
+"variable.special" = { color = "#f49c8c", font_style = "italic" }
 tag = { color = "#f2a7c3" }
 title = { color = "#f5d6a5", font_weight = 600 }
 comment = { color = "#786c82", font_style = "italic" }

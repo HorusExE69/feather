@@ -426,8 +426,8 @@ impl ExplorerPanel {
         let is_active = self.active_file.as_ref() == Some(&row.path);
         let expanded = row.is_dir && self.expanded.contains(&row.path);
         let removable = row.depth == 0 && self.roots.iter().skip(1).any(|r| *r == row.path);
-        let (muted, hover, active_bg, drop_line) =
-            (theme.muted_foreground, theme.list_hover, theme.list_active, theme.primary);
+        let (muted, hover, active_bg, drop_line, fg) =
+            (theme.muted_foreground, theme.list_hover, theme.list_active, theme.primary, theme.foreground);
         // Git, like VSCode: the name in the state's color, its letter at the
         // right end (a dot for a folder). M: changed, not committed; U: new,
         // not added; A: new, added, not committed; ↑: committed, not pushed.
@@ -468,7 +468,12 @@ impl ExplorerPanel {
             .overflow_hidden()
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
-            .when(is_active, move |d| d.bg(active_bg.opacity(0.6)))
+            // The file shown in the editor: a clear background, a bar of the
+            // theme's main color on its left, its name in full text color.
+            .relative()
+            .when(is_active, move |d| {
+                d.bg(active_bg).text_color(fg).child(div().absolute().left_0().top_0().bottom_0().w(px(2.)).bg(drop_line))
+            })
             .when(is_selected && focused, move |d| d.bg(active_bg))
             .child(chevron)
             .child(icon)
