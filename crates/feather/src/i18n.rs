@@ -401,6 +401,8 @@ const EN: &[(&str, &str)] = &[
     ("Pas de serveur de langage pour ce fichier", "No language server for this file"),
     ("Le serveur de langage démarre encore : réessaie dans un instant", "The language server is still starting: try again in a moment"),
     ("{} ne sait pas faire ça", "{} cannot do that"),
+    ("Fichier formaté ({})", "File formatted ({})"),
+    ("Pas de formateur Python : installe ruff ou black (pip install --user ruff)", "No Python formatter: install ruff or black (pip install --user ruff)"),
     // Retirer du workspace.
     ("Retirer de la liste des fichiers (rien n'est supprimé du disque)", "Take out of the file list (nothing is deleted from disk)"),
     ("Retirer du workspace…", "Remove from workspace…"),

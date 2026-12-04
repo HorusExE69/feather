@@ -912,6 +912,14 @@ pub fn rename(path: &Path, text: &Rope, offset: usize, new_name: String, cx: &mu
     })
 }
 
+/// Whether `path`'s server is ready and formats files.
+pub fn can_format(path: &Path, cx: &App) -> bool {
+    server_of(path, cx).is_some_and(|(server, _)| {
+        let server = server.read(cx);
+        server.status == Status::Ready && server.capabilities.as_ref().is_some_and(|c| yes(&c.document_formatting_provider))
+    })
+}
+
 /// shift-alt-f: the server's formatting of the whole file.
 pub fn format(path: &Path, text: &Rope, tab_size: u32, insert_spaces: bool, cx: &mut App) -> Asked {
     let path_buf = path.to_path_buf();

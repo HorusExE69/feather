@@ -63,7 +63,31 @@ fn attach_parent_console() {
     }
 }
 
+/// Mesa's logs, set to nothing at startup (see `quiet_gpu_drivers`): the
+/// terminal's shell starts without them.
+pub const QUIETED_DRIVER_VARS: [&str; 2] = ["MESA_LOG_FILE", "EGL_LOG_LEVEL"];
+pub static DRIVERS_QUIETED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// On a machine with two GPUs, Mesa warns about the one it cannot drive
+/// while the window looks for a GPU ("Driver does not support the 0x7d67
+/// PCI ID", "failed to create dri2 screen"), and Feather then draws on the
+/// other one: noise at every launch. Silenced unless the user set them.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn quiet_gpu_drivers() {
+    if QUIETED_DRIVER_VARS.iter().any(|v| std::env::var_os(v).is_some()) {
+        return;
+    }
+    // SAFETY: first thing in main, before any other thread exists.
+    unsafe {
+        std::env::set_var("MESA_LOG_FILE", "/dev/null");
+        std::env::set_var("EGL_LOG_LEVEL", "fatal");
+    }
+    DRIVERS_QUIETED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn main() {
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    quiet_gpu_drivers();
     perf::mark_process_start();
     #[cfg(windows)]
     attach_parent_console();

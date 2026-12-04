@@ -139,6 +139,18 @@ impl TerminalPanel {
                     wsl = true;
                 }
                 options.working_directory = Some(cwd);
+                // The shell without the Mesa settings Feather started with:
+                // a program run from it (a MiniLibX window) logs as usual.
+                #[cfg(unix)]
+                if crate::DRIVERS_QUIETED.load(std::sync::atomic::Ordering::Relaxed) {
+                    let user_shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
+                    let mut args: Vec<String> = Vec::new();
+                    for var in crate::QUIETED_DRIVER_VARS {
+                        args.extend(["-u".to_string(), var.to_string()]);
+                    }
+                    args.push(user_shell);
+                    options.shell = Some(tty::Shell::new("/usr/bin/env".into(), args));
+                }
                 options.env.insert("TERM".into(), "xterm-256color".into());
                 options.env.insert("COLORTERM".into(), "truecolor".into());
                 let pty = tty::new(&options, window_size(size, cell), 0)

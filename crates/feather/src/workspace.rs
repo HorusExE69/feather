@@ -1862,8 +1862,20 @@ impl Workspace {
             self.format_with_norm(editor, path, text.to_string(), window, cx);
             return;
         }
+        if language == "python" {
+            self.format_with_tool(editor, path, text.to_string(), window, cx);
+            return;
+        }
+        self.format_with_server(&path, window, cx);
+    }
+
+    /// Formatting asked to the file's language server.
+    fn format_with_server(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.editors.iter().find(|e| e.read(cx).path() == Some(path)).cloned() else { return };
+        let text = editor.read(cx).state.read(cx).text().clone();
+        let language = editor.read(cx).language();
         let indent = cx.global::<config::Settings>().indent(language);
-        let asked = crate::lsp::format(&path, &text, indent.tab_size as u32, !indent.hard_tabs, cx);
+        let asked = crate::lsp::format(path, &text, indent.tab_size as u32, !indent.hard_tabs, cx);
         let Some(task) = self.sent_or_say(asked, cx) else { return };
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
@@ -1873,6 +1885,33 @@ impl Workspace {
                     this.show_notice(if places == 0 { t("Déjà formaté").to_string() } else { t("Fichier formaté").to_string() }, cx);
                 }
                 Err(e) => this.show_notice(tf("Formater : {}", &[&e.to_string()]), cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Python: ruff, else black (basedpyright does not format), on the text
+    /// given on stdin, from the file's folder so its pyproject.toml counts.
+    /// Neither installed: the language server, if it can.
+    fn format_with_tool(&mut self, editor: Entity<EditorPanel>, path: PathBuf, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        let file = path.clone();
+        let running = cx.background_spawn(async move { run_python_formatter(&file, &text) });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = running.await;
+            this.update_in(cx, |this, window, cx| match result {
+                Ok(Some((tool, formatted))) => {
+                    let before = editor.read(cx).state.read(cx).value().to_string();
+                    if formatted == before {
+                        this.show_notice(t("Déjà formaté"), cx);
+                    } else {
+                        editor.update(cx, |e, cx| e.replace_all(&formatted, window, cx));
+                        this.show_notice(tf("Fichier formaté ({})", &[tool]), cx);
+                    }
+                }
+                Ok(None) if crate::lsp::can_format(&path, cx) => this.format_with_server(&path, window, cx),
+                Ok(None) => this.show_notice(t("Pas de formateur Python : installe ruff ou black (pip install --user ruff)"), cx),
+                Err((tool, e)) => this.show_notice(format!("{tool} : {e}"), cx),
             })
             .ok();
         })
@@ -2599,6 +2638,37 @@ fn rehome<P: Panel>(
     }
 }
 
+/// The first Python formatter found, on `text`: (its name, the result);
+/// None when none is installed, Err with its message when it refuses.
+fn run_python_formatter(file: &Path, text: &str) -> Result<Option<(&'static str, String)>, (&'static str, String)> {
+    use std::io::Write as _;
+    let name = file.to_string_lossy().into_owned();
+    let tools: [(&'static str, Vec<&str>); 2] =
+        [("ruff", vec!["format", "--quiet", "--stdin-filename", &name, "-"]), ("black", vec!["-q", "--stdin-filename", &name, "-"])];
+    for (tool, args) in tools {
+        let mut command = std::process::Command::new(tool);
+        use std::process::Stdio;
+        command.args(&args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        if let Some(dir) = file.parent().filter(|d| d.is_dir()) {
+            command.current_dir(dir);
+        }
+        let Ok(mut child) = command.spawn() else { continue };
+        let mut stdin = child.stdin.take().expect("piped");
+        let input = text.to_string();
+        // Written from a thread: a large file fills the pipe while the
+        // formatter's output is not read yet.
+        let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
+        let out = child.wait_with_output().map_err(|e| (tool, e.to_string()))?;
+        let _ = writer.join();
+        if !out.status.success() {
+            let message = String::from_utf8_lossy(&out.stderr).trim().lines().last().unwrap_or_default().to_string();
+            return Err((tool, message));
+        }
+        return Ok(Some((tool, String::from_utf8_lossy(&out.stdout).into_owned())));
+    }
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
     // No glob import here: with test-support, `gpui_kit::*` also exports
@@ -2629,6 +2699,18 @@ mod tests {
         })
     }
 
+
+    #[test]
+    fn python_is_formatted_by_ruff_or_black() {
+        let file = std::env::temp_dir().join("feather-format-test.py");
+        match super::run_python_formatter(&file, "x=( 1,2 )\nprint( x )\n") {
+            Ok(Some((_, formatted))) => assert_eq!(formatted, "x = (1, 2)\nprint(x)\n"),
+            Ok(None) => eprintln!("neither ruff nor black here: nothing to check"),
+            Err((tool, e)) => panic!("{tool}: {e}"),
+        }
+        let refused = super::run_python_formatter(&file, "def (:\n");
+        assert!(!matches!(refused, Ok(Some(_))), "broken code is not formatted");
+    }
     #[gpui_kit::test]
     fn ctrl_shift_arrow_moves_the_focused_terminal(cx: &mut TestAppContext) {
         let (workspace, cx) = open(cx);
