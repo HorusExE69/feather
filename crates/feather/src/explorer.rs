@@ -468,11 +468,15 @@ impl ExplorerPanel {
             .overflow_hidden()
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
-            // The file shown in the editor: a clear background, a bar of the
-            // theme's main color on its left, its name in full text color.
+            // The file shown in the editor: a clear background, outlined in
+            // the theme's main color with a bar on its left, its name in full
+            // text color. The outline is drawn over the row: nothing moves.
             .relative()
             .when(is_active, move |d| {
-                d.bg(active_bg).text_color(fg).child(div().absolute().left_0().top_0().bottom_0().w(px(2.)).bg(drop_line))
+                d.bg(active_bg)
+                    .text_color(fg)
+                    .child(div().absolute().inset_0().rounded(px(3.)).border_1().border_color(drop_line.opacity(0.85)))
+                    .child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).rounded_l(px(3.)).bg(drop_line))
             })
             .when(is_selected && focused, move |d| d.bg(active_bg))
             .child(chevron)

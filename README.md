@@ -92,7 +92,7 @@ Clique dans le terminal ou la liste de fichiers pour lui donner le focus, puis u
 
 **Accueil.** Sans fichier (lancé sans argument, ou après avoir tout fermé), l'onglet Accueil propose d'ouvrir un fichier, un dossier ou un projet récent ; taper directement commence un nouveau fichier.
 
-**PDF et Markdown.** Un `.pdf` s'ouvre dans une visionneuse : zoom `−` `+`, texte sélectionnable à la souris, `ctrl-a` puis `ctrl-c` (ou le bouton Copier) pour le copier. Dans un fichier Markdown, le bouton Aperçu ou `ctrl-shift-v` ouvre le rendu à côté, qui suit la frappe ; les images sont cherchées à côté du fichier.
+**PDF et Markdown.** Un `.pdf` s'ouvre dans une visionneuse : zoom `−` `+`, texte sélectionnable à la souris, `ctrl-a` puis `ctrl-c` (ou le bouton Copier) pour le copier. Dans un fichier Markdown, le bouton Aperçu ou `ctrl-shift-v` ouvre le rendu à côté, qui suit la frappe ; son texte se sélectionne à la souris et se copie avec `ctrl-c` ; les images sont cherchées à côté du fichier.
 
 **Git.** Dans la liste des fichiers, comme VSCode : `M` (modifié, pas commité, jaune), `U` (nouveau, pas ajouté, vert), `A` (ajouté, pas commité, vert), `↑` (commité, pas poussé, bleu), et un point sur les dossiers qui en contiennent. L'onglet Git (`ctrl-shift-g`) montre la branche et son avance ou son retard, les fichiers indexés et modifiés (`+` / `−` pour les ajouter ou les retirer, un clic ouvre le fichier), un message et Commit (ce qui est indexé, ou tout s'il n'y a rien d'indexé), Pull et Push. Git n'attend jamais de mot de passe : un push qui en demande un le dit dans la barre d'état.
 

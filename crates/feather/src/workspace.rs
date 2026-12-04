@@ -212,7 +212,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-o", crate::welcome::OpenFileDialog, None),
         KeyBinding::new("ctrl-k ctrl-o", crate::welcome::OpenFolderDialog, None),
         KeyBinding::new("ctrl-n", crate::welcome::NewFile, None),
-        KeyBinding::new("ctrl-shift-v", MarkdownPreview, None),
+        // Only in the editor: in the terminal, ctrl-shift-v pastes.
+        KeyBinding::new("ctrl-shift-v", MarkdownPreview, Some("EditorPanel")),
         KeyBinding::new("ctrl-,", OpenSettings, None),
         KeyBinding::new("ctrl-shift-x", OpenExtensions, None),
         KeyBinding::new("ctrl-shift-f", SearchProject, None),
@@ -4682,10 +4683,27 @@ while True:
     fn the_markdown_preview_opens_beside_and_follows_the_typing(cx: &mut TestAppContext) {
         let dir = project("markdown");
         std::fs::write(dir.join("README.md"), "# Titre\n").unwrap();
-        let (workspace, cx) = open_in(dir.clone(), cx);
+        // In a Root, like the real window: it draws the text selection.
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            init(cx);
+        });
+        use gpui_kit::AppContext as _;
+        let mut made = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let workspace = cx.new(|cx| Workspace::new(Some(dir.clone()), false, window, cx));
+            made = Some(workspace.clone());
+            gpui_kit::base::Root::new(workspace, window, cx)
+        });
+        let workspace = made.unwrap();
+        cx.run_until_parked();
         cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("README.md"), window, cx)));
         cx.run_until_parked();
-        cx.simulate_keystrokes("ctrl-shift-v");
+        // Elsewhere (the terminal pastes with it): nothing.
+        cx.simulate_keystrokes("ctrl-shift-e ctrl-shift-v");
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| workspace.read(cx).previews.is_empty()), "only from the editor");
+        cx.simulate_keystrokes("ctrl-1 ctrl-shift-v");
         cx.run_until_parked();
         let preview = cx.update(|_, cx| workspace.read(cx).previews.first().cloned()).expect("a preview");
         assert_eq!(areas(&workspace, cx).len(), 2, "beside the file");
@@ -4696,6 +4714,17 @@ while True:
         cx.simulate_keystrokes("ctrl-shift-v");
         cx.run_until_parked();
         assert_eq!(cx.update(|_, cx| workspace.read(cx).previews.len()), 1);
+        // Its text can be selected and copied.
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let bounds = cx.debug_bounds("markdown-view").expect("the preview is drawn");
+        cx.simulate_click(bounds.origin + gpui_kit::point(bounds.size.width / 2., px(40.)), Modifiers::default());
+        cx.simulate_keystrokes("ctrl-a");
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("ctrl-c");
+        let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text())).unwrap_or_default();
+        assert!(copied.contains("Titre"), "copied: {copied:?}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

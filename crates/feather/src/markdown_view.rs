@@ -83,7 +83,8 @@ impl Render for MarkdownView {
         let text = editor.state.read(cx).value().to_string();
         let folder: Option<PathBuf> = editor.path().and_then(|p| p.parent()).map(|p| p.to_path_buf());
         let view = TextView::markdown(("markdown-preview", self.editor.entity_id().as_u64() as usize), text)
-            .selectable(false)
+            // Select with the mouse, copy with ctrl-c.
+            .selectable(true)
             .image_source(move |uri| {
                 let link = uri.to_string();
                 let remote = link.contains("://") || link.starts_with("data:");
@@ -94,6 +95,7 @@ impl Render for MarkdownView {
             });
         div()
             .id("markdown-view")
+            .debug_selector(|| "markdown-view".into())
             .size_full()
             .overflow_y_scroll()
             .track_focus(&self.focus_handle)
