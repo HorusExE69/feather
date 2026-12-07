@@ -340,7 +340,6 @@ const EN: &[(&str, &str)] = &[
     ("[{}] n'est pas une section", "[{}] is not a section"),
     ("{} n'est pas une table", "{} is not a table"),
     ("extension {} : {}", "extension {}: {}"),
-    ("feather.on : événement inconnu « {} » (save, open)", "feather.on: unknown event “{}” (save, open)"),
     // Langue.
     ("Langue", "Language"),
     ("La langue de l'interface. Les fenêtres déjà ouvertes gardent certains noms jusqu'à leur réouverture.", "The interface's language. Windows already open keep a few names until they are reopened."),
@@ -405,6 +404,10 @@ const EN: &[(&str, &str)] = &[
     ("Pas de formateur Python : installe autopep8 (pip install --user autopep8), ruff ou black", "No Python formatter: install autopep8 (pip install --user autopep8), ruff or black"),
     ("{} n'est pas installé (pip install --user {})", "{} is not installed (pip install --user {})"),
     ("Automatique", "Automatic"),
+    ("par défaut : {}", "default: {}"),
+    ("Entrée ou un clic ailleurs pour valider ; dans settings.toml, sous [extensions.options.<nom>].", "Enter or a click elsewhere to confirm; in settings.toml, under [extensions.options.<name>]."),
+    ("feather.on : événement inconnu « {} » (save, open, type)", "feather.on: unknown event “{}” (save, open, type)"),
+    ("feather.options : « {} » doit être un nombre, un texte ou un booléen", "feather.options: “{}” must be a number, a text or a boolean"),
     ("Formateur Python", "Python formatter"),
     ("shift-alt-f. Automatique : le premier installé de autopep8 (PEP 8, ce que vérifie flake8), ruff et black.", "shift-alt-f. Automatic: the first installed of autopep8 (PEP 8, what flake8 checks), ruff and black."),
     // Retirer du workspace.

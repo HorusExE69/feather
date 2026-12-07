@@ -130,7 +130,7 @@ Python : basedpyright est réglé au niveau « standard » (celui de pyright, pr
 
 ## Extensions (Lua)
 
-Les extensions ont leur onglet, **Extensions** (`ctrl-shift-x`, ou la palette) : chacune avec sa description et un bouton pour la couper (`[extensions] disabled` dans `settings.toml`) ; un clic ouvre sa page, avec son guide, ses commandes et leurs touches, et son erreur éventuelle.
+Les extensions ont leur onglet, **Extensions** (`ctrl-shift-x`, ou la palette) : chacune avec sa description et un bouton pour la couper (`[extensions] disabled` dans `settings.toml`) ; un clic ouvre sa page, avec son guide, ses réglages (modifiables là, gardés sous `[extensions.options.<nom>]`), ses commandes et leurs touches, et son erreur éventuelle.
 
 Fournies avec Feather :
 
@@ -140,6 +140,7 @@ Fournies avec Feather :
 | `norminette` | Dans un `.c` ou un `.h` qui a un header 42, la norme vérifiée à l'ouverture et à chaque enregistrement, ses erreurs soulignées. Palette : « Norminette : vérifier le fichier » (sur n'importe quel fichier). Ne fait rien si norminette n'est pas installée. |
 | `lines42` | Dans un fichier qui a un header 42, les fonctions de plus de 25 lignes signalées à leur nom. Palette : « Lignes par fonction » donne le compte de chacune. |
 | `pytypes` | Python : palette, « typer » → « Python : typer le fichier » ajoute les annotations qui ne peuvent pas être fausses (`-> None`, les retours simples, `verbose: bool = False`…), « Python : typer plus » devine aussi d'après les noms et annote les variables dont la valeur ne laisse pas de doute (`coucou: str = "coucou"`, `tabbb: list[int] = [1, 4, 2]`) ; `ctrl-z` annule. « Python : typer à chaque enregistrement » le fait comme un formateur (coupé par défaut ; activé jusqu'à la fermeture). S'appuie sur autotyping : `feather --install autotyping` (3 Mo, 30 Mo installé). |
+| `cascade` | Coupée au départ. Chaque caractère tapé apparaît en petit au-dessus du curseur et monte en s'effaçant : en tapant vite, une cascade. Réglages sur sa page : taille (`size`), couleur (`color`, `"#rrggbb"` ou une couleur du thème), temps avant de disparaître (`seconds`), hauteur de la montée (`rise`). |
 | `verdant` | Le thème Verdant. |
 
 Seuls les fichiers qui ont un header 42 sont vérifiés tout seuls : un projet C qui n'est pas de 42 n'est pas couvert d'erreurs de norme.
@@ -165,7 +166,7 @@ feather.on("save", function(ctx)
 end)
 ```
 
-Une commande reçoit `ctx` : `ctx.path`, `ctx.language`, `ctx.text`, `ctx.line`, `ctx.column` (à partir de 1), et elle demande des choses à Feather, faites quand elle a fini : `ctx:set_text(s)` (remplace tout le texte, `ctrl-z` l'annule), `ctx:insert(s)` (au curseur), `ctx:notify(s)` (barre d'état), `ctx:open(chemin, ligne)`, `ctx:run { "programme", "arg", cwd = …, done = function(ctx, r) … end }` (lancé en arrière-plan ; `r.code`, `r.stdout`, `r.stderr`), `ctx:diagnostics("source", { { line = 3, column = 5, end_column = 9, message = "…", severity = "error" }, … })` (soulignés avec les erreurs du serveur de langage ; une nouvelle liste de la même source remplace l'ancienne). Les extensions fournies (`crates/feather/extensions/*.lua`) sont de bons exemples. `feather.extension { description = "…", guide = [[…]] }` donne le texte de sa page (paragraphes séparés par une ligne vide, `- ` pour une puce).
+Une commande reçoit `ctx` : `ctx.path`, `ctx.language`, `ctx.text`, `ctx.line`, `ctx.column` (à partir de 1), et elle demande des choses à Feather, faites quand elle a fini : `ctx:set_text(s)` (remplace tout le texte, `ctrl-z` l'annule), `ctx:insert(s)` (au curseur), `ctx:notify(s)` (barre d'état), `ctx:open(chemin, ligne)`, `ctx:float { text = …, size = …, color = …, seconds = …, rise = … }` (un petit texte qui monte au-dessus du curseur), `ctx:run { "programme", "arg", cwd = …, done = function(ctx, r) … end }` (lancé en arrière-plan ; `r.code`, `r.stdout`, `r.stderr`), `ctx:diagnostics("source", { { line = 3, column = 5, end_column = 9, message = "…", severity = "error" }, … })` (soulignés avec les erreurs du serveur de langage ; une nouvelle liste de la même source remplace l'ancienne). Les extensions fournies (`crates/feather/extensions/*.lua`) sont de bons exemples. `feather.on("type", f)` tourne à chaque caractère tapé (`ctx.typed`), et `local opt = feather.options { size = 11 }` déclare des réglages modifiables sur la page de l'extension. `feather.extension { description = "…", guide = [[…]] }` donne le texte de sa page (paragraphes séparés par une ligne vide, `- ` pour une puce).
 
 `feather --check extensions/nom.lua` (ou le dossier, ou un thème `.toml`) vérifie sans ouvrir l'éditeur et dit ce que l'extension déclare, ou son erreur. `feather --dump-api > feather-api.lua` écrit les définitions de l'API pour lua-language-server (autocomplétion en écrivant une extension).
 

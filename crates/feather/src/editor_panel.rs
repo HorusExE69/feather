@@ -152,6 +152,43 @@ pub struct EditorPanel {
     welcome: Option<(bool, Vec<PathBuf>)>,
     /// A snippet being filled: Tab goes to its next field.
     snippet: Option<crate::snippets::Session>,
+    /// Small texts rising above the cursor (an extension's ctx:float).
+    floaters: Vec<Floater>,
+    /// Counts the floaters, for their small sideways drift.
+    floated: u32,
+}
+
+/// A text rising from where the cursor was, fading as it goes.
+struct Floater {
+    text: SharedString,
+    /// The cursor's top left in the window when it started.
+    origin: Point<Pixels>,
+    born: Instant,
+    life: Duration,
+    size: f32,
+    color: Hsla,
+    rise: f32,
+    /// Sideways, in pixels, by the time it is gone.
+    drift: f32,
+}
+
+/// The text typed by a key press: a printable character without ctrl, alt
+/// or the platform key.
+fn typed_text(event: &KeyDownEvent) -> Option<String> {
+    let m = &event.keystroke.modifiers;
+    if m.control || m.alt || m.platform || m.function {
+        return None;
+    }
+    let typed = event.keystroke.key_char.as_deref()?;
+    (!typed.is_empty() && !typed.chars().any(char::is_control)).then(|| typed.to_string())
+}
+
+/// Where a floater is at `t` (0 when it starts, 1 when it is gone): risen
+/// fast then slowing, drifting a little sideways; its opacity.
+fn floater_place(t: f32, rise: f32, drift: f32) -> (f32, f32, f32) {
+    let t = t.clamp(0., 1.);
+    let eased = 1. - (1. - t) * (1. - t);
+    (drift * eased, -rise * eased, 1. - t * t)
 }
 
 /// Python's string prefixes (`f` of f"…", `r`, `b`, `rb`…): tree-sitter
@@ -536,6 +573,8 @@ impl EditorPanel {
                 git_changes: Vec::new(),
                 welcome: None,
                 snippet: None,
+                floaters: Vec::new(),
+                floated: 0,
             }
         })
     }
@@ -838,7 +877,15 @@ impl EditorPanel {
             text: self.state.read(cx).text().to_string(),
             line,
             column,
+            typed: String::new(),
         }
+    }
+
+    /// The context of a "type" hook: what was typed, without the whole
+    /// text (built on every keystroke).
+    pub fn typing_context(&self, typed: String, cx: &App) -> crate::extensions::Context {
+        let (line, column) = self.cursor(cx);
+        crate::extensions::Context { path: self.path.clone(), language: self.language.to_string(), text: String::new(), line, column, typed }
     }
 
     /// Replaces the whole text (one undo step), keeping the cursor about
@@ -884,6 +931,76 @@ impl EditorPanel {
     /// `(`, `[`, `{`, `"`, `'` or a backtick typed over a selection wraps
     /// it (like VSCode) instead of replacing it; the selection stays on the
     /// text. True when it did.
+    /// Shows `float` above the cursor, rising and fading (ctx:float).
+    pub fn float(&mut self, float: &crate::extensions::Float, cx: &mut Context<Self>) {
+        let Some((caret, _)) = self.state.read(cx).cursor_layout() else { return };
+        let theme = cx.theme();
+        let color = match float.color.as_str() {
+            c if c.starts_with('#') => crate::theme_creator::parse_hex(c),
+            "primary" | "accent" => Some(theme.primary),
+            "foreground" => Some(theme.foreground),
+            "muted" => Some(theme.muted_foreground),
+            name => theme.highlight_theme.style.syntax.style(name).and_then(|s| s.color),
+        }
+        .unwrap_or(theme.primary);
+        // Left, right, a little more left…: a cascade, not a column.
+        self.floated = self.floated.wrapping_add(1);
+        let drift = [-6., 5., -3., 7., -5., 3.][self.floated as usize % 6];
+        // Not too many at once: a long paste stays light.
+        if self.floaters.len() >= 200 {
+            self.floaters.remove(0);
+        }
+        self.floaters.push(Floater {
+            text: float.text.clone().into(),
+            origin: caret.origin,
+            born: Instant::now(),
+            life: Duration::from_secs_f32(float.seconds),
+            size: float.size,
+            color,
+            rise: float.rise,
+            drift,
+        });
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub fn floating(&self) -> Vec<String> {
+        self.floaters.iter().map(|f| f.text.to_string()).collect()
+    }
+
+    /// The floaters still alive, placed for this frame.
+    fn render_floaters(&mut self, window: &mut Window, cx: &App) -> Vec<AnyElement> {
+        let now = Instant::now();
+        self.floaters.retain(|f| now < f.born + f.life);
+        if self.floaters.is_empty() {
+            return Vec::new();
+        }
+        window.request_animation_frame();
+        let font = cx.global::<Settings>().editor.font_family.clone();
+        self.floaters
+            .iter()
+            .map(|f| {
+                let t = (now - f.born).as_secs_f32() / f.life.as_secs_f32();
+                let (dx, dy, opacity) = floater_place(t, f.rise, f.drift);
+                // Starts just above the cursor's line.
+                let at = point(f.origin.x + px(dx), f.origin.y - px(f.size * 1.3) + px(dy));
+                deferred(
+                    anchored().position(at).child(
+                        div()
+                            .font_family(font.clone())
+                            .text_size(px(f.size))
+                            .line_height(px(f.size * 1.2))
+                            .whitespace_nowrap()
+                            .text_color(f.color.opacity(opacity))
+                            .child(f.text.clone()),
+                    ),
+                )
+                .with_priority(3)
+                .into_any_element()
+            })
+            .collect()
+    }
+
     fn surround(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let m = &event.keystroke.modifiers;
         if m.control || m.alt || m.platform {
@@ -1215,6 +1332,8 @@ impl EventEmitter<PanelEvent> for EditorPanel {}
 pub enum EditorEvent {
     /// Written to its file (extensions' "save" hooks run).
     Saved,
+    /// Text typed on the keyboard (extensions' "type" hooks run).
+    Typed(String),
 }
 
 impl EventEmitter<EditorEvent> for EditorPanel {}
@@ -1245,7 +1364,9 @@ impl Render for EditorPanel {
         let left_edge = self.left_edge.clone();
         let arrows = separator_x.map(|x| self.render_arrows(x, cx)).unwrap_or_default();
         let breadcrumbs = self.render_breadcrumbs(cx);
+        let floaters = self.render_floaters(window, cx);
         div()
+            .children(floaters)
             .relative()
             .size_full()
             .key_context("EditorPanel")
@@ -1258,6 +1379,9 @@ impl Render for EditorPanel {
                 }
             }))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if let Some(typed) = typed_text(event) {
+                    cx.emit(EditorEvent::Typed(typed));
+                }
                 if this.surround(event, window, cx) {
                     cx.stop_propagation();
                 }

@@ -217,7 +217,7 @@ fn hex(color: Hsla) -> String {
     if a == 255 { format!("#{r:02x}{g:02x}{b:02x}") } else { format!("#{r:02x}{g:02x}{b:02x}{a:02x}") }
 }
 
-fn parse_hex(text: &str) -> Option<Hsla> {
+pub(crate) fn parse_hex(text: &str) -> Option<Hsla> {
     let digits = text.trim().trim_start_matches('#');
     let value = u32::from_str_radix(digits, 16).ok()?;
     match digits.len() {

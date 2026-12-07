@@ -984,9 +984,10 @@ impl Workspace {
     /// Applies new settings everywhere: theme and fonts, the terminal's font,
     /// the indentation of the open files.
     fn apply_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Extensions turned on or off: loaded again (themes included).
-        let disabled = &cx.global::<config::Settings>().extensions.disabled;
-        if cx.try_global::<crate::extensions::Extensions>().is_some_and(|e| e.disabled() != disabled.as_slice()) {
+        // Extensions turned on or off, or their options changed: loaded
+        // again (themes included).
+        let wanted = &cx.global::<config::Settings>().extensions;
+        if cx.try_global::<crate::extensions::Extensions>().is_some_and(|e| e.settings() != wanted) {
             config::reload_extensions(cx);
         }
         config::apply_theme(Some(window), cx);
@@ -1276,7 +1277,8 @@ impl Workspace {
         });
         self._subscriptions.push(blur);
         self.attach_language_server(&editor, cx);
-        // Extensions: "save" after each write, "open" now.
+        // Extensions: "save" after each write, "type" on each key typed,
+        // "open" now.
         let saved = cx.subscribe_in(&editor, window, |this, editor, event: &editor_panel::EditorEvent, window, cx| {
             match event {
                 editor_panel::EditorEvent::Saved => {
@@ -1284,6 +1286,7 @@ impl Workspace {
                     this.refresh_git_marks(editor, cx);
                     this.refresh_explorer_git(cx);
                 }
+                editor_panel::EditorEvent::Typed(typed) => this.fire_typing(typed.clone(), editor.clone(), window, cx),
             }
         });
         self._subscriptions.push(saved);
@@ -2088,6 +2091,21 @@ impl Workspace {
         self.apply_extension_actions(Some(editor), actions, window, cx);
     }
 
+    /// The "type" hooks, when an extension has one (on every keystroke:
+    /// nothing is built otherwise).
+    fn fire_typing(&mut self, typed: String, editor: Entity<EditorPanel>, window: &mut Window, cx: &mut Context<Self>) {
+        if !cx.try_global::<crate::extensions::Extensions>().is_some_and(|x| x.listens("type")) {
+            return;
+        }
+        let context = editor.read(cx).typing_context(typed, cx);
+        let actions = cx.global_mut::<crate::extensions::Extensions>().fire("type", &context);
+        let error = cx.global::<crate::extensions::Extensions>().first_error();
+        if cx.global::<config::ConfigErrors>().extensions != error {
+            cx.global_mut::<config::ConfigErrors>().extensions = error;
+        }
+        self.apply_extension_actions(Some(editor), actions, window, cx);
+    }
+
     /// Does what an extension asked for.
     fn apply_extension_actions(
         &mut self,
@@ -2110,6 +2128,11 @@ impl Workspace {
                     }
                 }
                 Action::Notify(text) => self.show_notice(text, cx),
+                Action::Float(float) => {
+                    if let Some(editor) = &editor {
+                        editor.update(cx, |e, cx| e.float(&float, cx));
+                    }
+                }
                 Action::Diagnostics { source, items } => {
                     let Some(editor) = &editor else { continue };
                     let e = editor.read(cx);
@@ -4772,6 +4795,37 @@ while True:
         cx.update(|_, cx| view.update(cx, |v, cx| v.copy(cx)));
         let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
         assert_eq!(copied.as_deref(), Some("Bonjour\nle monde"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn cascade_floats_each_typed_character_above_the_cursor(cx: &mut TestAppContext) {
+        let dir = project("cascade");
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("Makefile"), window, cx)));
+        cx.run_until_parked();
+        let editor = cx.update(|_, cx| workspace.read(cx).editors.last().cloned()).unwrap();
+        let floating = |cx: &mut VisualTestContext| cx.update(|_, cx| editor.read(cx).floating());
+        // Off at first: nothing rises.
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("a");
+        assert!(floating(cx).is_empty());
+        cx.update(|_, cx| {
+            let enabled: toml_edit::Array = ["cascade"].into_iter().collect();
+            crate::config::set_setting(&["extensions", "enabled"], toml_edit::value(enabled), cx).unwrap();
+            crate::config::reload_extensions(cx);
+        });
+        cx.simulate_keystrokes("b shift-c space ctrl-z");
+        assert_eq!(floating(cx), ["b", "C"], "letters only, no space, no shortcut");
+        // Gone after their time (1.2 s by default).
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert_eq!(floating(cx).len(), 2, "drawn, still rising");
+        std::thread::sleep(std::time::Duration::from_millis(1300));
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert!(floating(cx).is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

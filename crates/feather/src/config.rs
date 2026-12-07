@@ -202,6 +202,10 @@ impl SyncSettings {
 pub struct ExtensionsSettings {
     /// Extensions turned off, by name.
     pub disabled: Vec<String>,
+    /// Built-in extensions off by default that were turned on.
+    pub enabled: Vec<String>,
+    /// Each extension's settings (feather.options), by extension name.
+    pub options: std::collections::BTreeMap<String, toml::Table>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Default)]
@@ -440,8 +444,8 @@ fn extension_bindings(cx: &App) -> Vec<KeyBinding> {
 /// extensions/), then the themes and the keys that depend on them.
 pub fn reload_extensions(cx: &mut App) {
     let dir = cx.try_global::<ConfigDir>().and_then(|d| d.0.clone()).map(|d| d.join("extensions"));
-    let disabled = cx.global::<Settings>().extensions.disabled.clone();
-    let extensions = crate::extensions::Extensions::load(dir.as_deref(), &disabled);
+    let settings = cx.global::<Settings>().extensions.clone();
+    let extensions = crate::extensions::Extensions::load(dir.as_deref(), &settings);
     cx.global_mut::<ConfigErrors>().extensions = extensions.first_error();
     cx.set_global(extensions);
     reload_themes(cx);
@@ -527,6 +531,13 @@ auto_install = "always"
 # dans le dossier extensions/ à côté de ce fichier : extensions/nom.lua, ou
 # extensions/nom/init.lua (avec ses thèmes dans extensions/nom/themes/).
 disabled = []
+# Les extensions fournies coupées au départ (cascade) qui ont été allumées.
+enabled = []
+# Les réglages d'une extension (sa page dans Réglages → Extensions), par
+# exemple :
+# [extensions.options.cascade]
+# size = 12
+# color = "keyword"   (ou une couleur en hexadécimal, #rrggbb)
 
 [sync]
 # Synchronisation de la config entre tes machines : un dépôt git privé (vide

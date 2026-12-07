@@ -15,14 +15,22 @@
 //!   id = "hello.say", title = "Dire bonjour", key = "ctrl-alt-b",
 //!   run = function(ctx) ctx:notify("Bonjour " .. (ctx.path or "")) end,
 //! }
-//! feather.on("save", function(ctx) … end)   -- also "open"
+//! feather.on("save", function(ctx) … end)   -- also "open", "type"
+//! local opt = feather.options { size = 11, color = "#f5c2e7" }
 //! ```
+//!
+//! `feather.options` declares settings with their defaults and returns
+//! their values: the defaults, or what settings.toml says
+//! (`[extensions.options.<name>]`, editable on the extension's page).
 //!
 //! A command or hook gets a context: `ctx.path`, `ctx.language`, `ctx.text`,
 //! `ctx.line` and `ctx.column` (from 1), and methods that ask Feather to do
 //! something once the function has returned: `ctx:set_text(s)`,
 //! `ctx:insert(s)` (at the cursor), `ctx:notify(s)` (status bar),
-//! `ctx:open(path, line)`, and `ctx:run { "prog", "arg", cwd = …,
+//! `ctx:open(path, line)`, `ctx:float { text = …, size = …, color = …,
+//! seconds = …, rise = … }` (a small text above the cursor that rises and
+//! fades; with "type", `ctx.typed` is what was just typed and `ctx.text` is
+//! empty, to stay fast), and `ctx:run { "prog", "arg", cwd = …,
 //! done = function(ctx, result) … end }`, which runs a program in the
 //! background (result.code, result.stdout, result.stderr).
 
@@ -63,7 +71,12 @@ Pour faire ton thème à partir de lui : copie crates/feather/themes/verdant.tom
     ("header42", include_str!("../extensions/header42.lua"), &[]),
     ("lines42", include_str!("../extensions/lines42.lua"), &[]),
     ("pytypes", include_str!("../extensions/pytypes.lua"), &[]),
+    ("cascade", include_str!("../extensions/cascade.lua"), &[]),
 ];
+
+/// Built-in extensions off until turned on ([extensions] enabled): a
+/// typing effect is not for everyone.
+pub const OFF_BY_DEFAULT: &[&str] = &["cascade"];
 
 /// Where an extension comes from.
 #[derive(Debug, Clone, PartialEq)]
@@ -93,6 +106,70 @@ pub struct Info {
     pub commands: Vec<CommandInfo>,
     /// Its themes' files (TOML text).
     pub themes: Vec<String>,
+    /// Its settings (feather.options): name, default, value now.
+    pub options: Vec<OptionInfo>,
+    /// Off unless turned on (built-in ones in OFF_BY_DEFAULT).
+    pub off_by_default: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OptionInfo {
+    pub key: String,
+    pub default: OptionValue,
+    pub value: OptionValue,
+}
+
+/// An option's value: the type of its default.
+#[derive(Debug, Clone, PartialEq)]
+pub enum OptionValue {
+    Number(f64),
+    Text(String),
+    Bool(bool),
+}
+
+impl OptionValue {
+    /// As written in the extension's page.
+    pub fn shown(&self) -> String {
+        match self {
+            Self::Number(n) if n.fract() == 0. && n.abs() < 1e15 => format!("{}", *n as i64),
+            Self::Number(n) => n.to_string(),
+            Self::Text(s) => s.clone(),
+            Self::Bool(b) => b.to_string(),
+        }
+    }
+
+    /// `text` read as a value of the same type, if it is one.
+    pub fn parse_like(&self, text: &str) -> Option<OptionValue> {
+        let text = text.trim();
+        match self {
+            Self::Number(_) => text.replace(',', ".").parse().ok().filter(|n: &f64| n.is_finite()).map(Self::Number),
+            Self::Text(_) => Some(Self::Text(text.to_string())),
+            Self::Bool(_) => match text {
+                "true" | "oui" | "yes" | "1" => Some(Self::Bool(true)),
+                "false" | "non" | "no" | "0" => Some(Self::Bool(false)),
+                _ => None,
+            },
+        }
+    }
+
+    fn from_toml(&self, value: &toml::Value) -> Option<OptionValue> {
+        match (self, value) {
+            (Self::Number(_), toml::Value::Integer(i)) => Some(Self::Number(*i as f64)),
+            (Self::Number(_), toml::Value::Float(f)) => Some(Self::Number(*f)),
+            (Self::Text(_), toml::Value::String(s)) => Some(Self::Text(s.clone())),
+            (Self::Bool(_), toml::Value::Boolean(b)) => Some(Self::Bool(*b)),
+            _ => None,
+        }
+    }
+
+    pub fn to_toml(&self) -> toml_edit::Item {
+        match self {
+            Self::Number(n) if n.fract() == 0. && n.abs() < 1e15 => toml_edit::value(*n as i64),
+            Self::Number(n) => toml_edit::value(*n),
+            Self::Text(s) => toml_edit::value(s.as_str()),
+            Self::Bool(b) => toml_edit::value(*b),
+        }
+    }
 }
 
 /// Something an extension asked for, applied by Feather afterwards.
@@ -103,6 +180,8 @@ pub enum Action {
     Notify(String),
     Open(PathBuf, Option<usize>),
     Run(RunRequest),
+    /// A small text above the cursor that rises and fades.
+    Float(Float),
     /// The file's problems from this source (they replace the earlier ones).
     Diagnostics { source: String, items: Vec<Problem> },
 }
@@ -117,6 +196,20 @@ pub struct Problem {
     pub message: String,
     /// "error", "warning", "info" or "hint".
     pub severity: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Float {
+    pub text: String,
+    /// Font size in pixels.
+    pub size: f32,
+    /// "#rrggbb", "#rrggbbaa", or a theme color: "primary", "foreground",
+    /// "muted", or a syntax one ("keyword", "string", "function"…).
+    pub color: String,
+    /// Before it is gone.
+    pub seconds: f32,
+    /// How far it rises, in pixels.
+    pub rise: f32,
 }
 
 #[derive(Debug)]
@@ -137,6 +230,8 @@ pub struct Context {
     pub text: String,
     pub line: usize,
     pub column: usize,
+    /// For "type": the text just typed.
+    pub typed: String,
 }
 
 /// A finished program, for a `done` function.
@@ -158,17 +253,17 @@ struct Loaded {
 #[derive(Default)]
 pub struct Extensions {
     loaded: Vec<Loaded>,
-    /// The names turned off when they were loaded.
-    disabled: Vec<String>,
+    /// The settings they were loaded with ([extensions]).
+    settings: crate::config::ExtensionsSettings,
 }
 
 impl gpui_kit::Global for Extensions {}
 
 impl Extensions {
     /// Loads the built-in extensions and those of `dir` (the config folder's
-    /// `extensions/`); `disabled` are listed but not run. An extension of
-    /// the folder replaces a built-in one of the same name.
-    pub fn load(dir: Option<&Path>, disabled: &[String]) -> Self {
+    /// `extensions/`); those turned off are listed but not run. An extension
+    /// of the folder replaces a built-in one of the same name.
+    pub fn load(dir: Option<&Path>, settings: &crate::config::ExtensionsSettings) -> Self {
         let mut sources: Vec<(String, Origin, String, Vec<String>)> = BUILT_IN
             .iter()
             .map(|(name, lua, themes)| {
@@ -183,7 +278,8 @@ impl Extensions {
         let loaded = sources
             .into_iter()
             .map(|(name, origin, source, themes)| {
-                let enabled = !disabled.contains(&name);
+                let off_by_default = origin == Origin::BuiltIn && OFF_BY_DEFAULT.contains(&name.as_str());
+                let enabled = if off_by_default { settings.enabled.contains(&name) } else { !settings.disabled.contains(&name) };
                 let info = Info {
                     name: name.clone(),
                     origin,
@@ -193,21 +289,39 @@ impl Extensions {
                     error: None,
                     commands: Vec::new(),
                     themes,
+                    options: Vec::new(),
+                    off_by_default,
                 };
                 let mut loaded = Loaded { info, lua: None, commands: HashMap::new(), hooks: HashMap::new() };
-                if enabled {
-                    if let Err(e) = loaded.start(&source) {
+                // A built-in one that is off still says what it does (its
+                // description, guide and settings), without running.
+                let built_in = loaded.info.origin == Origin::BuiltIn;
+                if enabled || built_in {
+                    let saved = settings.options.get(&name).cloned().unwrap_or_default();
+                    if let Err(e) = loaded.start(&source, saved) {
                         loaded.info.error = Some(e);
                     }
+                }
+                if !enabled {
+                    loaded.hooks.clear();
+                    loaded.commands.clear();
+                    loaded.lua = None;
                 }
                 loaded
             })
             .collect();
-        Self { loaded, disabled: disabled.to_vec() }
+        Self { loaded, settings: settings.clone() }
     }
 
-    pub fn disabled(&self) -> &[String] {
-        &self.disabled
+    /// The settings they were loaded with.
+    pub fn settings(&self) -> &crate::config::ExtensionsSettings {
+        &self.settings
+    }
+
+    /// Whether an enabled extension waits for `event` (checked before
+    /// building a context on each keystroke).
+    pub fn listens(&self, event: &str) -> bool {
+        self.loaded.iter().any(|l| l.info.enabled && l.hooks.get(event).is_some_and(|h| !h.is_empty()))
     }
 
     pub fn infos(&self) -> impl Iterator<Item = &Info> {
@@ -267,15 +381,16 @@ impl Extensions {
 }
 
 impl Loaded {
-    fn start(&mut self, source: &str) -> Result<(), String> {
+    fn start(&mut self, source: &str, saved: toml::Table) -> Result<(), String> {
         let lua = Lua::new();
         let registered: Rc<RefCell<Registered>> = Rc::default();
-        install_api(&lua, &registered).map_err(|e| e.to_string())?;
+        install_api(&lua, &registered, saved).map_err(|e| e.to_string())?;
         guard(&lua);
         lua.load(source).set_name(self.info.name.as_str()).exec().map_err(|e| short(&e))?;
         let registered = std::mem::take(&mut *registered.borrow_mut());
         self.info.description = registered.description;
         self.info.guide = registered.guide;
+        self.info.options = registered.options;
         for (info, run) in registered.commands {
             self.commands.insert(info.id.clone(), run);
             self.info.commands.push(info);
@@ -318,9 +433,10 @@ struct Registered {
     guide: String,
     commands: Vec<(CommandInfo, RegistryKey)>,
     hooks: HashMap<String, Vec<RegistryKey>>,
+    options: Vec<OptionInfo>,
 }
 
-fn install_api(lua: &Lua, registered: &Rc<RefCell<Registered>>) -> mlua::Result<()> {
+fn install_api(lua: &Lua, registered: &Rc<RefCell<Registered>>, saved: toml::Table) -> mlua::Result<()> {
     let feather = lua.create_table()?;
     feather.set("api", API_VERSION)?;
     let r = registered.clone();
@@ -349,11 +465,41 @@ fn install_api(lua: &Lua, registered: &Rc<RefCell<Registered>>) -> mlua::Result<
     feather.set(
         "on",
         lua.create_function(move |lua, (event, run): (String, Function)| {
-            if !matches!(event.as_str(), "save" | "open") {
-                return Err(mlua::Error::runtime(tf("feather.on : événement inconnu « {} » (save, open)", &[&event.to_string()])));
+            if !matches!(event.as_str(), "save" | "open" | "type") {
+                return Err(mlua::Error::runtime(tf("feather.on : événement inconnu « {} » (save, open, type)", &[&event.to_string()])));
             }
             r.borrow_mut().hooks.entry(event).or_default().push(lua.create_registry_value(run)?);
             Ok(())
+        })?,
+    )?;
+    // Settings with their defaults; their values come back (settings.toml's
+    // when it has one of the right type).
+    let r = registered.clone();
+    feather.set(
+        "options",
+        lua.create_function(move |lua, defaults: Table| {
+            let values = lua.create_table()?;
+            let mut declared: Vec<OptionInfo> = Vec::new();
+            for pair in defaults.pairs::<String, mlua::Value>() {
+                let (key, value) = pair?;
+                let default = match value {
+                    mlua::Value::Integer(i) => OptionValue::Number(i as f64),
+                    mlua::Value::Number(n) => OptionValue::Number(n),
+                    mlua::Value::Boolean(b) => OptionValue::Bool(b),
+                    mlua::Value::String(s) => OptionValue::Text(s.to_str()?.to_string()),
+                    _ => return Err(mlua::Error::runtime(tf("feather.options : « {} » doit être un nombre, un texte ou un booléen", &[&key]))),
+                };
+                let value = saved.get(&key).and_then(|v| default.from_toml(v)).unwrap_or_else(|| default.clone());
+                match &value {
+                    OptionValue::Number(n) => values.set(key.as_str(), *n)?,
+                    OptionValue::Text(s) => values.set(key.as_str(), s.as_str())?,
+                    OptionValue::Bool(b) => values.set(key.as_str(), *b)?,
+                }
+                declared.push(OptionInfo { key, default, value });
+            }
+            declared.sort_by(|a, b| a.key.cmp(&b.key));
+            r.borrow_mut().options.extend(declared);
+            Ok(values)
         })?,
     )?;
     // The path of a program Feather installed (Réglages → Serveurs de
@@ -392,6 +538,7 @@ fn context_table(lua: &Lua, context: &Context, actions: &Rc<RefCell<Vec<Action>>
     ctx.set("text", context.text.clone())?;
     ctx.set("line", context.line)?;
     ctx.set("column", context.column)?;
+    ctx.set("typed", context.typed.clone())?;
     let record = |make: fn(String) -> Action| {
         let actions = actions.clone();
         lua.create_function(move |_, (_, text): (Table, String)| {
@@ -407,6 +554,24 @@ fn context_table(lua: &Lua, context: &Context, actions: &Rc<RefCell<Vec<Action>>
         "open",
         lua.create_function(move |_, (_, path, line): (Table, String, Option<usize>)| {
             a.borrow_mut().push(Action::Open(PathBuf::from(path), line));
+            Ok(())
+        })?,
+    )?;
+    let a = actions.clone();
+    ctx.set(
+        "float",
+        lua.create_function(move |_, (_, spec): (Table, Table)| {
+            let text: String = spec.get::<Option<String>>("text")?.unwrap_or_default();
+            if text.is_empty() {
+                return Ok(());
+            }
+            a.borrow_mut().push(Action::Float(Float {
+                text,
+                size: spec.get::<Option<f32>>("size")?.unwrap_or(11.).clamp(4., 96.),
+                color: spec.get::<Option<String>>("color")?.unwrap_or_else(|| "primary".into()),
+                seconds: spec.get::<Option<f32>>("seconds")?.unwrap_or(1.).clamp(0.05, 30.),
+                rise: spec.get::<Option<f32>>("rise")?.unwrap_or(40.).clamp(0., 2000.),
+            }));
             Ok(())
         })?,
     )?;
@@ -515,9 +680,11 @@ pub fn check_extension(path: &Path) -> Result<String, String> {
         error: None,
         commands: Vec::new(),
         themes: Vec::new(),
+        options: Vec::new(),
+        off_by_default: false,
     };
     let mut loaded = Loaded { info, lua: None, commands: HashMap::new(), hooks: HashMap::new() };
-    loaded.start(&source)?;
+    loaded.start(&source, toml::Table::new())?;
     let mut report = format!("extension « {name} » : OK (API {API_VERSION})\n");
     if loaded.info.description.is_empty() {
         report.push_str("  (pas de description : feather.extension { description = \"…\" })\n");
@@ -527,6 +694,9 @@ pub fn check_extension(path: &Path) -> Result<String, String> {
     for command in &loaded.info.commands {
         let key = command.key.as_ref().map(|k| format!(" [{k}]")).unwrap_or_default();
         report.push_str(&format!("  commande {} : {}{key}\n", command.id, command.title));
+    }
+    for option in &loaded.info.options {
+        report.push_str(&format!("  option {} = {}\n", option.key, option.default.shown()));
     }
     let mut events: Vec<&String> = loaded.hooks.keys().collect();
     events.sort();
@@ -579,7 +749,15 @@ pub const API_DEFINITIONS: &str = r#"---@meta
 ---@field text string The whole text, as in the editor (saved or not).
 ---@field line integer The cursor's line, from 1.
 ---@field column integer The cursor's column, from 1.
+---@field typed string For "type": the text just typed ("" otherwise).
 local FeatherContext = {}
+
+---@class FeatherFloatSpec
+---@field text string
+---@field size? number Font size in pixels (11).
+---@field color? string Hex (#rrggbb, #rrggbbaa) or a theme color: "primary", "foreground", "muted", "keyword", "string", "function"… ("primary").
+---@field seconds? number Before it is gone (1).
+---@field rise? number How far it rises, in pixels (40).
 
 --- Replaces the whole text (one undo step). Nothing happens if it is the same.
 ---@param text string
@@ -602,6 +780,10 @@ function FeatherContext:open(path, line) end
 ---@param spec FeatherRunSpec
 function FeatherContext:run(spec) end
 
+--- A small text above the cursor that rises and fades.
+---@param spec FeatherFloatSpec
+function FeatherContext:float(spec) end
+
 --- The file's problems from `source` (they replace that source's earlier ones),
 --- underlined with the language server's.
 ---@param source string
@@ -619,10 +801,19 @@ function feather.extension(spec) end
 ---@param spec FeatherCommandSpec
 function feather.command(spec) end
 
---- Runs `run` on an event: "save" (after each write) or "open".
----@param event "save"|"open"
+--- Runs `run` on an event: "save" (after each write), "open", or "type"
+--- (each time text is typed; ctx.typed is that text, ctx.text is empty).
+---@param event "save"|"open"|"type"
 ---@param run fun(ctx: FeatherContext)
 function feather.on(event, run) end
+
+--- Settings with their defaults (numbers, texts, booleans). Returns their
+--- values: settings.toml's ([extensions.options.<name>], editable on the
+--- extension's page in ctrl-shift-x) or the defaults.
+---@generic T: table
+---@param defaults T
+---@return T
+function feather.options(defaults) end
 
 --- The path of a program Feather installed (feather --install) or found in the PATH.
 ---@param name string
@@ -663,7 +854,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(format!("{name}.lua")), source).unwrap();
-        let extensions = Extensions::load(Some(&dir), &[]);
+        let extensions = Extensions::load(Some(&dir), &Default::default());
         (dir, extensions)
     }
 
@@ -724,13 +915,13 @@ mod tests {
         extensions.fire("open", &Context::default());
         assert!(extensions.first_error().unwrap().contains("oops"));
         std::fs::write(dir.join("syntax.lua"), "feather.command {").unwrap();
-        let reloaded = Extensions::load(Some(&dir), &[]);
+        let reloaded = Extensions::load(Some(&dir), &Default::default());
         assert!(reloaded.infos().find(|i| i.name == "syntax").unwrap().error.is_some());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn header_ctx(text: &str) -> Context {
-        Context { path: Some("/home/me/libft/ft_strlen.c".into()), language: "c".into(), text: text.into(), line: 1, column: 1 }
+        Context { path: Some("/home/me/libft/ft_strlen.c".into()), language: "c".into(), text: text.into(), line: 1, column: 1, typed: String::new() }
     }
 
     fn set_text(actions: Vec<Action>) -> Option<String> {
@@ -742,7 +933,7 @@ mod tests {
 
     #[test]
     fn header42_adds_the_42_header_then_keeps_created_and_updates_on_real_changes() {
-        let mut extensions = Extensions::load(None, &[]);
+        let mut extensions = Extensions::load(None, &Default::default());
         let with_header = set_text(extensions.run_command("header42.insert", &header_ctx("int\tx;\n")).unwrap()).unwrap();
         let lines: Vec<&str> = with_header.lines().collect();
         assert!(lines[..11].iter().all(|l| l.chars().count() == 80), "11 lines of 80 columns");
@@ -768,7 +959,7 @@ mod tests {
 
     #[test]
     fn lines42_flags_functions_over_25_lines_in_42_files() {
-        let mut extensions = Extensions::load(None, &[]);
+        let mut extensions = Extensions::load(None, &Default::default());
         let body: String = (0..30).map(|i| format!("\tx += {i};\n")).collect();
         let text = format!("/*  #+#    #+#  */\nint\tlong_one(void)\n{{\n{body}}}\n\nint\tshort_one(void)\n{{\n\treturn (0);\n}}\n");
         let actions = extensions.fire("open", &Context { language: "c".into(), text: text.clone(), ..Default::default() });
@@ -783,7 +974,7 @@ mod tests {
 
     #[test]
     fn norminette_errors_are_read_with_their_columns() {
-        let mut extensions = Extensions::load(None, &[]);
+        let mut extensions = Extensions::load(None, &Default::default());
         let text = "/*  #+#    #+#  */\nint main(void){\n\t  return 0;\n}\n";
         let context = Context { path: Some("/tmp/norm.c".into()), language: "c".into(), text: text.into(), ..Default::default() };
         let actions = extensions.fire("open", &context);
@@ -802,7 +993,7 @@ mod tests {
 
     #[test]
     fn pytypes_is_for_python_files_only() {
-        let mut extensions = Extensions::load(None, &[]);
+        let mut extensions = Extensions::load(None, &Default::default());
         let actions = extensions.run_command("pytypes.safe", &Context { language: "c".into(), ..Default::default() }).unwrap();
         assert!(matches!(&actions[..], [Action::Notify(s)] if s.contains("Python")));
         let actions = extensions.run_command("pytypes.on_save", &Context::default()).unwrap();
@@ -811,7 +1002,7 @@ mod tests {
 
     #[test]
     fn pytypes_aggressive_types_variables_with_certain_literals() {
-        let mut extensions = Extensions::load(None, &[]);
+        let mut extensions = Extensions::load(None, &Default::default());
         let code = "def main():\n    coucou = \"coucou\"\n    tabbb = [1,4,2,7,5]\n    ratio = 0.5\n    flags = {\"a\": True}\n    empty = []\n    mixed = [1, \"a\"]\n    n = len(tabbb)\n    coucou = \"encore\"\n\n    print(coucou)\n";
         let context = Context { language: "python".into(), text: code.into(), ..Default::default() };
         let actions = extensions.run_command("pytypes.aggressive", &context).unwrap();
@@ -848,7 +1039,7 @@ mod tests {
         if crate::lsp::servers::find_tool("autotyping").is_none() {
             return;
         }
-        let mut extensions = Extensions::load(None, &[]);
+        let mut extensions = Extensions::load(None, &Default::default());
         let text = "def show(maze, verbose=False):\n    print(maze)\n";
         let context = Context { language: "python".into(), text: text.into(), ..Default::default() };
         let actions = extensions.run_command("pytypes.safe", &context).unwrap();
@@ -889,7 +1080,7 @@ feather.on("save", function() end)"#);
     #[test]
     fn the_skill_examples_work() {
         let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.claude/skills/feather/examples");
-        let mut extensions = Extensions::load(Some(&examples), &[]);
+        let mut extensions = Extensions::load(Some(&examples), &Default::default());
         assert!(extensions.first_error().is_none(), "{:?}", extensions.first_error());
         assert!(extensions.themes().iter().any(|t| t.contains("Todo nuit")), "todo42 brings its theme");
 
@@ -909,15 +1100,72 @@ feather.on("save", function() end)"#);
     }
 
     #[test]
+    fn cascade_is_off_until_turned_on_then_floats_what_is_typed_with_its_options() {
+        use crate::config::ExtensionsSettings;
+        let off = Extensions::load(None, &Default::default());
+        let cascade = off.infos().find(|i| i.name == "cascade").expect("built in");
+        assert!(!cascade.enabled && cascade.off_by_default);
+        assert!(!off.listens("type"));
+
+        let mut options = toml::Table::new();
+        options.insert("size".into(), toml::Value::Integer(14));
+        options.insert("color".into(), toml::Value::String("#ff8800".into()));
+        // The wrong type: the default stays.
+        options.insert("seconds".into(), toml::Value::String("long".into()));
+        let settings = ExtensionsSettings {
+            enabled: vec!["cascade".into()],
+            options: [("cascade".to_string(), options)].into_iter().collect(),
+            ..Default::default()
+        };
+        let mut on = Extensions::load(None, &settings);
+        assert!(on.listens("type"));
+        let info = on.infos().find(|i| i.name == "cascade").unwrap().clone();
+        assert!(info.enabled && info.error.is_none(), "{:?}", info.error);
+        let shown: Vec<(String, String, String)> =
+            info.options.iter().map(|o| (o.key.clone(), o.default.shown(), o.value.shown())).collect();
+        assert_eq!(
+            shown,
+            [
+                ("color".to_string(), "primary".to_string(), "#ff8800".to_string()),
+                ("rise".to_string(), "48".to_string(), "48".to_string()),
+                ("seconds".to_string(), "1.2".to_string(), "1.2".to_string()),
+                ("size".to_string(), "11".to_string(), "14".to_string()),
+            ]
+        );
+        let typed = |s: &str| Context { typed: s.into(), ..Default::default() };
+        let actions = on.fire("type", &typed("é"));
+        match actions.as_slice() {
+            [Action::Float(f)] => {
+                assert_eq!((f.text.as_str(), f.size, f.color.as_str(), f.rise), ("é", 14., "#ff8800", 48.));
+                assert!((f.seconds - 1.2).abs() < 1e-6);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(on.fire("type", &typed(" ")).is_empty(), "a space does not rise");
+        assert!(off.settings() != on.settings());
+    }
+
+    #[test]
+    fn options_read_back_what_is_typed_in_their_field_by_type() {
+        use super::OptionValue::*;
+        assert_eq!(Number(1.).parse_like(" 2,5 "), Some(Number(2.5)));
+        assert_eq!(Number(1.).parse_like("abc"), None);
+        assert_eq!(Bool(true).parse_like("non"), Some(Bool(false)));
+        assert_eq!(Text("a".into()).parse_like(" #fff "), Some(Text("#fff".into())));
+        assert_eq!(Number(12.).shown(), "12");
+        assert_eq!(Number(0.75).shown(), "0.75");
+    }
+
+    #[test]
     fn verdant_is_a_built_in_extension_that_can_be_turned_off() {
-        let on = Extensions::load(None, &[]);
+        let on = Extensions::load(None, &Default::default());
         assert_eq!(on.themes().len(), 1);
         assert!(on.first_error().is_none(), "the built-in extensions load: {:?}", on.first_error());
         for info in on.infos() {
             assert!(!info.guide.trim().is_empty() && !info.description.is_empty(), "{} has a description and a guide", info.name);
         }
         assert!(on.themes()[0].contains("name = \"Verdant\""));
-        let off = Extensions::load(None, &["verdant".to_string()]);
+        let off = Extensions::load(None, &crate::config::ExtensionsSettings { disabled: vec!["verdant".to_string()], ..Default::default() });
         assert!(off.themes().is_empty());
         assert!(!off.infos().find(|i| i.name == "verdant").unwrap().enabled);
     }

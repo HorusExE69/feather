@@ -9,6 +9,7 @@ use gpui_kit::{
         ActiveTheme as _, Sizable as _,
         button::{Button, ButtonVariants as _},
         dock::{BasePanel, Panel, PanelEvent},
+        input::{Input, InputEvent, InputState},
     },
     prelude::FluentBuilder as _,
     *,
@@ -16,18 +17,96 @@ use gpui_kit::{
 
 use crate::{
     config,
-    extensions::{Extensions, Info, Origin},
+    extensions::{Extensions, Info, OptionInfo, Origin},
 };
 
 pub struct ExtensionsPanel {
     focus_handle: FocusHandle,
     /// The extension whose page is open, if one is.
     pub(crate) selected: Option<String>,
+    /// The fields of the open page's options, by option name, with the
+    /// value they were last filled with.
+    fields: Vec<(String, Entity<InputState>, String)>,
+    /// The extension the fields are for.
+    fields_for: Option<String>,
+    _fields: Vec<Subscription>,
 }
 
 impl ExtensionsPanel {
     pub fn new(cx: &mut App) -> Entity<Self> {
-        cx.new(|cx| Self { focus_handle: cx.focus_handle(), selected: None })
+        cx.new(|cx| Self { focus_handle: cx.focus_handle(), selected: None, fields: Vec::new(), fields_for: None, _fields: Vec::new() })
+    }
+
+    /// One field per option of `info`, made once per page, refilled when
+    /// the value changed elsewhere (settings.toml edited) and it is not
+    /// being typed in.
+    fn sync_fields(&mut self, info: &Info, window: &mut Window, cx: &mut Context<Self>) {
+        if self.fields_for.as_deref() != Some(info.name.as_str())
+            || self.fields.iter().map(|(k, ..)| k.as_str()).ne(info.options.iter().map(|o| o.key.as_str()))
+        {
+            self.fields.clear();
+            self._fields.clear();
+            for option in &info.options {
+                let shown = option.value.shown();
+                let input = cx.new(|cx| InputState::new(window, cx).default_value(shown.clone()));
+                let (extension, key) = (info.name.clone(), option.key.clone());
+                self._fields.push(cx.subscribe_in(&input, window, move |this: &mut Self, input, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                        let text = input.read(cx).value().to_string();
+                        this.save_option(&extension, &key, &text, window, cx);
+                    }
+                }));
+                self.fields.push((option.key.clone(), input, shown));
+            }
+            self.fields_for = Some(info.name.clone());
+            return;
+        }
+        for (option, (_, input, last)) in info.options.iter().zip(self.fields.iter_mut()) {
+            let shown = option.value.shown();
+            if *last != shown && !input.focus_handle(cx).is_focused(window) {
+                input.update(cx, |i, cx| i.set_value(shown.clone(), window, cx));
+                *last = shown;
+            }
+        }
+    }
+
+    /// Writes an option to settings.toml ([extensions.options.<name>]); a
+    /// value not of its type is put back as it was. Its default removes it.
+    fn save_option(&mut self, extension: &str, key: &str, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(option) = cx
+            .try_global::<Extensions>()
+            .and_then(|x| x.infos().find(|i| i.name == extension).and_then(|i| i.options.iter().find(|o| o.key == key)).cloned())
+        else {
+            return;
+        };
+        let Some(value) = option.value.parse_like(text) else {
+            if let Some((_, input, _)) = self.fields.iter().find(|(k, ..)| k == key) {
+                input.update(cx, |i, cx| i.set_value(option.value.shown(), window, cx));
+            }
+            return;
+        };
+        if value == option.value {
+            return;
+        }
+        if let Err(e) = config::set_setting(&["extensions", "options", extension, key], value.to_toml(), cx) {
+            cx.global_mut::<config::ConfigErrors>().settings = Some(e);
+        }
+        cx.notify();
+    }
+
+    fn render_option(&self, option: &OptionInfo, cx: &App) -> Option<Div> {
+        let (_, input, _) = self.fields.iter().find(|(k, ..)| *k == option.key)?;
+        let muted = cx.theme().muted_foreground;
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .text_sm()
+                .child(div().w(px(120.)).flex_none().child(option.key.clone()))
+                .child(div().w(px(220.)).flex_none().child(Input::new(input).small()))
+                .child(div().text_xs().text_color(muted).child(crate::i18n::tf("par défaut : {}", &[&option.default.shown()]))),
+        )
     }
 }
 
@@ -55,16 +134,23 @@ impl Focusable for ExtensionsPanel {
     }
 }
 
-/// Turns an extension on or off in settings.toml ([extensions] disabled).
+/// Turns an extension on or off in settings.toml ([extensions] disabled,
+/// or enabled for one off by default).
 pub(crate) fn toggle(name: &str, cx: &mut App) {
-    let mut disabled = cx.global::<config::Settings>().extensions.disabled.clone();
-    if disabled.iter().any(|n| n == name) {
-        disabled.retain(|n| n != name);
+    let off_by_default = cx
+        .try_global::<Extensions>()
+        .and_then(|x| x.infos().find(|i| i.name == name).map(|i| i.off_by_default))
+        .unwrap_or(false);
+    let key = if off_by_default { "enabled" } else { "disabled" };
+    let settings = &cx.global::<config::Settings>().extensions;
+    let mut names = if off_by_default { settings.enabled.clone() } else { settings.disabled.clone() };
+    if names.iter().any(|n| n == name) {
+        names.retain(|n| n != name);
     } else {
-        disabled.push(name.to_string());
+        names.push(name.to_string());
     }
-    let array: toml_edit::Array = disabled.iter().map(|n| n.as_str()).collect();
-    if let Err(e) = config::set_setting(&["extensions", "disabled"], toml_edit::value(array), cx) {
+    let array: toml_edit::Array = names.iter().map(|n| n.as_str()).collect();
+    if let Err(e) = config::set_setting(&["extensions", key], toml_edit::value(array), cx) {
         cx.global_mut::<config::ConfigErrors>().settings = Some(e);
     }
 }
@@ -196,6 +282,11 @@ impl ExtensionsPanel {
             .children(info.error.clone().map(|e| div().text_sm().text_color(danger).child(e)))
             .child(div().pt_2().border_t_1().border_color(border).font_weight(FontWeight::SEMIBOLD).child(t("Guide")))
             .children(paragraphs(&guide))
+            .when(!info.options.is_empty(), |d| {
+                d.child(div().pt_2().border_t_1().border_color(border).font_weight(FontWeight::SEMIBOLD).child(t("Réglages")))
+                    .child(div().text_xs().text_color(muted).child(t("Entrée ou un clic ailleurs pour valider ; dans settings.toml, sous [extensions.options.<nom>].")))
+                    .children(info.options.iter().filter_map(|o| self.render_option(o, cx)))
+            })
             .when(!info.commands.is_empty(), |d| {
                 d.child(div().pt_2().border_t_1().border_color(border).font_weight(FontWeight::SEMIBOLD).child(t("Commandes")))
                     .children(info.commands.iter().map(|c| {
@@ -231,9 +322,12 @@ fn paragraphs(text: &str) -> Vec<Div> {
 }
 
 impl Render for ExtensionsPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let infos: Vec<Info> = cx.try_global::<Extensions>().map(|e| e.infos().cloned().collect()).unwrap_or_default();
         let selected = self.selected.as_ref().and_then(|name| infos.iter().find(|i| &i.name == name).cloned());
+        if let Some(info) = &selected {
+            self.sync_fields(info, window, cx);
+        }
         let content = match selected {
             Some(info) => self.render_page(info, cx),
             None => self.render_list(infos, cx),
