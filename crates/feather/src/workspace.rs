@@ -4830,6 +4830,31 @@ while True:
     }
 
     #[gpui_kit::test]
+    fn cascade_starts_at_the_cursor_even_in_a_scrolled_file(cx: &mut TestAppContext) {
+        let dir = project("cascade-scroll");
+        let long: String = (0..400).map(|i| format!("ligne {i}\n")).collect();
+        std::fs::write(dir.join("long.txt"), long).unwrap();
+        let (workspace, cx) = open_in(dir.clone(), cx);
+        cx.update(|_, cx| {
+            let enabled: toml_edit::Array = ["cascade"].into_iter().collect();
+            crate::config::set_setting(&["extensions", "enabled"], toml_edit::value(enabled), cx).unwrap();
+            crate::config::reload_extensions(cx);
+        });
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(dir.join("long.txt"), window, cx)));
+        cx.run_until_parked();
+        let editor = cx.update(|_, cx| workspace.read(cx).editors.last().cloned()).unwrap();
+        // At the end of the file: the view has scrolled far down.
+        cx.simulate_keystrokes("ctrl-end");
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("x");
+        let (starts, area) = cx.update(|_, cx| editor.read(cx).floating_at(cx));
+        assert_eq!(starts.len(), 1);
+        assert!(area.contains(&starts[0]), "{:?} should start in the code area {area:?}", starts[0]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[gpui_kit::test]
     fn the_markdown_preview_opens_beside_and_follows_the_typing(cx: &mut TestAppContext) {
         let dir = project("markdown");
         std::fs::write(dir.join("README.md"), "# Titre\n").unwrap();

@@ -933,7 +933,17 @@ impl EditorPanel {
     /// text. True when it did.
     /// Shows `float` above the cursor, rising and fading (ctx:float).
     pub fn float(&mut self, float: &crate::extensions::Float, cx: &mut Context<Self>) {
-        let Some((caret, _)) = self.state.read(cx).cursor_layout() else { return };
+        // The caret from the last prepaint, already scrolled: cursor_layout()
+        // takes the scroll off a second time, so once the file is scrolled
+        // the letters would start far lower, down on the terminal.
+        let Some(geometry) = self.state.read(cx).prepaint_caret_geometry() else { return };
+        let caret = geometry.cursor_bounds();
+        let area = geometry.input_bounds();
+        // A caret outside the code area (line just left the view) never
+        // makes letters rise over another panel.
+        if !area.contains(&caret.origin) {
+            return;
+        }
         let theme = cx.theme();
         let color = match float.color.as_str() {
             c if c.starts_with('#') => crate::theme_creator::parse_hex(c),
@@ -966,6 +976,13 @@ impl EditorPanel {
     #[cfg(test)]
     pub fn floating(&self) -> Vec<String> {
         self.floaters.iter().map(|f| f.text.to_string()).collect()
+    }
+
+    /// Where the floaters start, and the code area they must start in.
+    #[cfg(test)]
+    pub fn floating_at(&self, cx: &App) -> (Vec<Point<Pixels>>, Bounds<Pixels>) {
+        let area = self.state.read(cx).input_bounds();
+        (self.floaters.iter().map(|f| f.origin).collect(), area)
     }
 
     /// The floaters still alive, placed for this frame.
